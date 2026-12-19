@@ -98,7 +98,10 @@ class _BaseMatcher:
             },
         ]
         return self.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
         )
 
     def score(self, resume: str, job: str) -> dict[str, float]:
@@ -257,7 +260,9 @@ class LlamaMatcher(_BaseMatcher):
         """Mean log-probability of each full option phrase given the prompt."""
         import numpy as np
 
-        prompt_tokens = self.llm.tokenize(prompt.encode("utf-8"), add_bos=True)
+        prompt_tokens = self.llm.tokenize(
+            prompt.encode("utf-8"), add_bos=True, special=True
+        )
         results = []
         for o in options:
             option_tokens = self.llm.tokenize(o.encode("utf-8"), add_bos=False)

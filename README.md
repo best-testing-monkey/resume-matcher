@@ -53,6 +53,11 @@ pip install torch transformers bitsandbytes accelerate
 
 ## Example results
 
+> The Qwen3-1.7B and llama.cpp (GGUF) numbers below were measured before two
+> prompt fixes: 1.7B now gets thinking switched off in its chat template, and
+> llama.cpp now reads the chat markers as special tokens. Re-run the benchmark
+> before relying on them.
+
 Real run: one CV (senior test automation engineer) in 6 length variants plus a
 compact version, scored against 4 scraped freelance job listings. Cells show
 P(strong match) / P(no match); Qwen3-1.7B on CPU, chat-templated prompt with
