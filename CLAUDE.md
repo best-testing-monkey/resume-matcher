@@ -42,7 +42,7 @@ python job_matcher.py --resume cv.md --jobs "jobs/*.md" --mode embed
 
 # benchmark: scores the full resumes/*.md x jobs/*.md sweep into results_<mode>.jsonl
 # and checks the ranking proof (QA roles top, Delphi last) + verdict agreement
-python benchmark.py run <mode>     # classify | criteria | category | rank | embed | rerank
+python benchmark.py run <mode>     # classify | criteria | category | embed | rank
 python benchmark.py check <mode>   # re-check an existing results file
 ```
 
@@ -66,9 +66,8 @@ to a smaller model with generally less reliable scores than the GPU model.
   `CRITERIA` entry as a yes/no logit. `score_category` (`--mode category`) is
   a constrained yes/no/maybe read — single-token labels are deliberate,
   since multi-token labels like "mismatch" get inflated mean log-probs from
-  their predictable tails (see README benchmarks). `strong_logprob` backs
-  `--mode rank`, which softmaxes across jobs per resume instead of across
-  options. `score_batch` loops `score` over pairs.
+  their predictable tails (see README benchmarks).
+  `score_batch` loops `score` over pairs.
 - `Matcher(_BaseMatcher)` — HuggingFace backend: 4-bit bnb quantization on
   CUDA, bfloat16 (or int8 weight-only via torchao with `--int8`) on CPU.
 - `LlamaMatcher(_BaseMatcher)` — llama.cpp backend, selected automatically
@@ -86,7 +85,7 @@ to a smaller model with generally less reliable scores than the GPU model.
   cached in SQLite via `EmbeddingCache` (`--embed-cache`, default
   `embeddings.sqlite`), keyed by (path, start, end, mtime_ns, model), so
   re-runs only embed what changed; stale mtimes are pruned on write.
-- `Reranker` (used only by `--mode rerank`) asks Qwen3-Reranker-0.6B
+- `Reranker` (used only by `--mode rank`) asks Qwen3-Reranker-0.6B
   (`RERANK_MODEL_ID`) one yes/no question per pair under a strict-recruiter
   `RERANK_INSTRUCTION`. Its prompt is built by hand, not via `_build_prompt`,
   and the wording of the instruction changes scores a lot (see README).
@@ -95,7 +94,8 @@ to a smaller model with generally less reliable scores than the GPU model.
 - `main()` parses args, reads all resumes into memory up front, picks the
   scoring path (`embed` → `Embedder`, a `.gguf` model path → `LlamaMatcher`,
   else `Matcher`), scores every (job, resume) pair, and writes JSONL records
-  whose confidence passes `--min-strong` (default 0.3; ignored in rank mode).
+  whose confidence passes `--min-strong` (default 0.2). Resumes under `MIN_RESUME_WORDS` (220, about
+  500 tokens) print a reliability warning.
   `--time-budget` (seconds, all modes except embed) checks
   elapsed wall-clock time before each job and stops gracefully once it's
   exceeded, leaving already-written records intact — useful for capping a

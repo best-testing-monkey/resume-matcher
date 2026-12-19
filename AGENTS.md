@@ -69,11 +69,8 @@ repository.
   `score_category` is a constrained yes/no/maybe read with a confidence
   factor (`--mode category`); single-token labels are deliberate —
   multi-token labels like "mismatch" get inflated mean log-probs from their
-  predictable tails. `strong_logprob` returns the raw mean log-prob of
-  "strong match"; `--mode rank` collects it for all pairs and softmaxes
-  across jobs per resume (records get `strong_logprob`,
-  `probs: {"best fit": p}`, and `top: "best fit"` on the argmax job, else
-  null). `score_batch` is a convenience loop over `score`.
+  predictable tails.
+  `score_batch` is a convenience loop over `score`.
 - `Matcher(_BaseMatcher)` is the HuggingFace backend: on CUDA it loads with
   bnb 4-bit quantization, on CPU in bfloat16 (or int8 weight-only via torchao
   with `int8=True`). `__del__` frees the model and calls
@@ -94,9 +91,9 @@ repository.
   end, mtime_ns, model) so re-runs only embed what changed and future
   smarter sectioning reuses the same key scheme; stale mtimes are pruned
   on write.
-- `Reranker` (used by `--mode rerank`; no other model is loaded) scores a
+- `Reranker` (used by `--mode rank`; no other model is loaded) scores a
   pair with one forward pass of `RERANK_MODEL_ID` (Qwen3-Reranker-0.6B,
-  `--rerank-model` overrides): P("yes") against P("no") under
+  `--rank-model` overrides): P("yes") against P("no") under
   `RERANK_INSTRUCTION`, a strict-recruiter instruction. The prompt layout is
   the reranker's own, built by hand. float32 on CPU, bfloat16 on CUDA.
   Records have `probs: {"match": p}` and `top: "match"`.
@@ -108,7 +105,7 @@ repository.
   mode → `Embedder`, a `.gguf` model path → `LlamaMatcher`, otherwise
   `Matcher`), then scores every (job,
   resume) pair and writes JSONL records whose confidence passes
-  `--min-strong` (default 0.3). Each record has `resume_file`, `job_file`,
+  `--min-strong` (default 0.2). Each record has `resume_file`, `job_file`,
   `probs`, and `top`; with `--criteria` it also has `criteria`
   (per-criterion P(yes)).
 
@@ -145,16 +142,16 @@ CLI flags: `--resume` (single file) or `--resumes` (glob patterns); `--jobs`
 (glob patterns) or `--jobs-file` (manifest, one pattern per line); `--out`
 (output JSONL file, default stdout); `--model` (override model ID; a path
 ending in `.gguf` selects the llama.cpp backend); `--mode
-{classify,criteria,category,rank,embed,rerank}` (scoring mode, default classify;
+{classify,criteria,category,embed,rank}` (scoring mode, default classify;
 `embed` uses the bi-encoder, not the logit-read model); `--embed-model`
 (embedding model for embed mode, default Qwen3-Embedding-0.6B);
-`--rerank-model` (reranker for rerank mode, default Qwen3-Reranker-0.6B);
+`--rank-model` (reranker for rank mode, default Qwen3-Reranker-0.6B);
 `--embed-cache` (SQLite cache for section embeddings, default
 `embeddings.sqlite`);
 `--criteria` (alias for `--mode criteria`); `--int8` (CPU HF backend only:
-int8 weight-only via torchao instead of bf16); `--min-strong` (default 0.3;
-in category mode it thresholds the verdict's confidence; ignored in rank
-mode); `--time-budget` (seconds; all modes except embed —
+int8 weight-only via torchao instead of bf16); `--min-strong` (default 0.2;
+in category mode it thresholds the verdict's confidence); resumes under 220
+words (about 500 tokens) print a reliability warning to stderr; `--time-budget` (seconds; all modes except embed —
 stops gracefully once elapsed wall-clock time exceeds it, leaving
 already-written records intact, so a run against a large job pool can be
 capped without reloading the model).

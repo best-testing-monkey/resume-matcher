@@ -4,15 +4,14 @@ Match a pool of resumes against scraped job descriptions using a small local LLM
 Built on Qwen3 (4-bit quantized on GPU; on CPU either bfloat16 via
 HuggingFace transformers or any GGUF quant via llama.cpp) with a
 SemIf-style logit read — no text generation. Prompts use the model's chat
-template with a strict-recruiter system prompt. Six scoring modes
+template with a strict-recruiter system prompt. Five scoring modes
 (`--mode`): `classify` (default) compares the mean log-probability of the
 full phrases "strong match" / "possible match" / "no match"; `criteria`
 scores role, skills, seniority and practical requirements as separate yes/no
 reads; `category` is a constrained yes/no/maybe verdict with a confidence
-factor; `rank` softmaxes the strong-match log-prob across jobs per resume
-(which job fits this CV best); `embed` skips the generative model entirely
+factor; `embed` skips the generative model entirely
 and takes the cosine similarity between bi-encoder embedding vectors of the
-two documents; `rerank` asks the small Qwen3-Reranker-0.6B one yes/no
+two documents; `rank` asks the small Qwen3-Reranker-0.6B one yes/no
 question per pair. `benchmark.py` verifies ranking and verdict
 agreement against labeled ground truth.
 
@@ -50,7 +49,7 @@ hundreds of pairs in one run. Output is a lean JSONL of confident matches only.
 pip install torch transformers bitsandbytes accelerate
 # bitsandbytes is only needed on GPU; on CPU: pip install torch transformers accelerate
 # optional: torchao (for --int8), llama-cpp-python (for the GGUF backend)
-# --mode rerank and --mode embed download their own ~1.2 GB models on first use
+# --mode rank and --mode embed download their own ~1.2 GB models on first use
 ```
 
 ## Example results
@@ -93,15 +92,6 @@ skills, seniority and practical requirements. The 1.7B model is too sycophantic
 for binary yes/no questions, so criteria mode is not usable with the CPU
 fallback model. It may still be worthwhile with the 4B GPU model, where the
 per-criterion breakdown doubles as an explanation of the verdict.
-
-### Rank mode (`--mode rank`)
-
-Full sweep (28 pairs, ~37 min; one forward pass per pair, then softmax across
-jobs per resume). Ranking proof (QA roles top, Delphi last, long CVs):
-**PASS for cv_1000** (TAE 0.290 > RVO 0.256 > Java 0.256 > Delphi 0.199) but
-**FAIL for the compact CV** (Java ties TAE at 0.304, RVO drops to 0.209).
-Cheapest mode and the only one whose scores are directly comparable across
-jobs, but the small log-prob spread produces near-ties.
 
 ### Category mode (`--mode category`)
 
@@ -178,7 +168,6 @@ regardless of CPU or GPU:
 |---|---|---|---|
 | embed | 23m15s cold / 5.7s warm-cache (11 docs) | 11.9s | — |
 | classify | 52m48s (~113s/pair) | **1m56s** (~4.2s/pair) | ~27x |
-| rank | 17m45s (~38s/pair) | **36.5s** | ~29x |
 | category | 52m48s, 28/28 verdict agreement | **1m33s**, 28/28 verdict agreement | ~34x |
 | criteria | reduced 8-pair sample only (overlapped with an unrelated build on this run, so the number is unreliable) | **3m59s** (full 28 pairs, ~8.5s/pair) | — |
 
@@ -235,15 +224,15 @@ logit read on the shortlist for an actual verdict. Cosine similarity is a
 ranking signal, not a calibrated probability — in a homogeneous job pool all
 scores land in a narrow band.
 
-### Rerank mode (`--mode rerank`)
+### Rank mode (`--mode rank`)
 
-Asks Qwen3-Reranker-0.6B (override with `--rerank-model`) one yes/no question
+Asks Qwen3-Reranker-0.6B (override with `--rank-model`) one yes/no question
 per pair under a strict-recruiter instruction; the score is P("yes"). It is
 meant as the requirements check on an embed-mode shortlist on machines where
 the 4B model is too slow:
 
 ```bash
-python job_matcher.py --resume cv.md --jobs "shortlist/*.md" --mode rerank --min-strong 0
+python job_matcher.py --resume cv.md --jobs "shortlist/*.md" --mode rank --min-strong 0
 ```
 
 Full 28-pair sweep on the same phone (aarch64 CPU, no GPU), about 6 minutes
@@ -266,12 +255,13 @@ and TypeScript from the compact CV drops the test-automation job from 0.99 to
 
 Caveats:
 
-- **Short CVs score too high** on the RVO tester job (0.94-0.99 against
+- **Short CVs score too high** (the CLI warns under 220 words, about 500
+  tokens) on the RVO tester job (0.94-0.99 against
   0.27-0.48 for the longer ones). Use a CV of 500 tokens or more.
 - **The instruction wording matters.** With a plain relevance instruction
   ("retrieve resumes of candidates relevant to it") the compact CV scored 0.95
   on the tester job and 0.38 on the Java job.
-- **Scores are not calibrated.** Rank with them; the default `--min-strong 0.3`
+- **Scores are not calibrated.** Rank with them; the default `--min-strong 0.2`
   is not a tested cut-off. Only four jobs have been tried.
 
 ### Benchmark verdict
@@ -283,8 +273,8 @@ Delphi last, for cv_1000 and cv_tim_jansen_compact). On Qwen3-1.7B the proof
 absolute probabilities remain weakly calibrated — usable as an indicator,
 not a decision.
 
-On Qwen3-4B (GGUF, CPU or GPU-offloaded via `--gpu-layers`), **all five
-modes pass** the ranking proof — see the full sweep table in the GGUF
-section above. The 1.7B CPU fallback's failures in criteria/category/rank
+On Qwen3-4B (GGUF, CPU or GPU-offloaded via `--gpu-layers`), **classify, criteria,
+category and embed mode all pass** the ranking proof — see the full sweep table in the GGUF
+section above. The 1.7B CPU fallback's failures in criteria/category
 were a model-capacity limitation, not a flaw in those scoring methods.
 

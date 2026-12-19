@@ -21,9 +21,8 @@ CLI usage:
 
 Modes: classify (default, 3-way full-phrase read), criteria (per-criterion
 yes/no), category (constrained yes/no/maybe verdict with confidence),
-rank (softmax across jobs per resume — which job fits this CV best),
 embed (bi-encoder cosine similarity, cached per file section in SQLite),
-rerank (small cross-encoder yes/no read; a cheap requirements check).
+rank (small cross-encoder yes/no read; a cheap requirements check).
 """
 
 import argparse
@@ -58,6 +57,7 @@ RERANK_INSTRUCTION = (
     "evidence for every must-have requirement, skill and seniority level in the "
     "job posting"
 )
+MIN_RESUME_WORDS = 220  # about 500 tokens on the sample CVs
 SECTION_CHARS = 8000  # embed documents longer than this in paragraph-packed spans
 OPTIONS = ["strong match", "possible match", "no match"]
 SYSTEM_PROMPT = (
@@ -136,11 +136,6 @@ class _BaseMatcher:
         logps = torch.tensor(self._option_logprobs(prompt, CATEGORIES))
         probs = torch.softmax(logps, dim=0)
         return dict(zip(CATEGORIES, probs.tolist()))
-
-    def strong_logprob(self, resume: str, job: str) -> float:
-        """Mean log-probability of 'strong match'; raw input for rank mode."""
-        prompt = self._build_prompt(resume, job)
-        return self._option_logprobs(prompt, ["strong match"])[0]
 
     def score_criteria(self, resume: str, job: str) -> dict:
         """Score each hard-requirement criterion yes/no, combine into a verdict.
@@ -498,13 +493,12 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=["classify", "criteria", "category", "rank", "embed", "rerank"],
+        choices=["classify", "criteria", "category", "embed", "rank"],
         default="classify",
         help="Scoring mode: classify (3-way full-phrase read, default), "
         "criteria (per-criterion yes/no), category (constrained "
-        "yes/no/maybe verdict with confidence), rank (relative "
-        "softmax across jobs per resume), embed (bi-encoder cosine "
-        "similarity, cached per section in SQLite), rerank (small "
+        "yes/no/maybe verdict with confidence), embed (bi-encoder cosine "
+        "similarity, cached per section in SQLite), rank (small "
         "cross-encoder yes/no read)",
     )
     parser.add_argument(
@@ -518,9 +512,9 @@ def main():
         help=f"Embedding model for --mode embed (default: {EMBED_MODEL_ID})",
     )
     parser.add_argument(
-        "--rerank-model",
+        "--rank-model",
         default=RERANK_MODEL_ID,
-        help=f"Reranker model for --mode rerank (default: {RERANK_MODEL_ID})",
+        help=f"Reranker model for --mode rank (default: {RERANK_MODEL_ID})",
     )
     parser.add_argument(
         "--embed-cache",
@@ -544,11 +538,10 @@ def main():
     parser.add_argument(
         "--min-strong",
         type=float,
-        default=0.3,
-        help="Minimum P(strong match) to write a record (default: 0.3); "
+        default=0.2,
+        help="Minimum P(strong match) to write a record (default: 0.2); "
         "in category mode, minimum confidence of the verdict; in embed and "
-        "rerank mode, minimum similarity / match score; "
-        "ignored in rank mode",
+        "rank mode, minimum similarity / match score",
     )
     parser.add_argument(
         "--time-budget",
@@ -556,7 +549,7 @@ def main():
         default=None,
         help="Wall-clock seconds (from process start) after which scoring "
         "stops gracefully, leaving already-written records intact; "
-        "ignored in embed/rank mode",
+        "ignored in embed mode",
     )
     args = parser.parse_args()
     start_time = time.monotonic()
@@ -583,6 +576,14 @@ def main():
         sys.exit(1)
 
     resumes = {str(p): p.read_text(encoding="utf-8") for p in resume_paths}
+    for path, text in resumes.items():
+        words = len(text.split())
+        if words < MIN_RESUME_WORDS:
+            print(
+                f"warning: {path} has {words} words (under {MIN_RESUME_WORDS}, "
+                "about 500 tokens); its scores are unreliable",
+                file=sys.stderr,
+            )
 
     out_f = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
     try:
@@ -605,8 +606,8 @@ def main():
                     out_f.flush()
             return
 
-        if mode == "rerank":
-            reranker = Reranker(args.rerank_model)
+        if mode == "rank":
+            reranker = Reranker(args.rank_model)
             scored = 0
             for job_path in job_paths:
                 if args.time_budget and time.monotonic() - start_time > args.time_budget:
@@ -638,69 +639,37 @@ def main():
         else:
             matcher = Matcher(model_id=model_arg, int8=args.int8)
 
-        if mode == "rank":
-            logps = {}
-            for job_path in job_paths:
-                if args.time_budget and time.monotonic() - start_time > args.time_budget:
-                    print(
-                        f"time budget ({args.time_budget}s) reached, stopping early "
-                        f"({len(logps)} pairs scored)",
-                        file=sys.stderr,
-                    )
-                    break
-                job_text = job_path.read_text(encoding="utf-8")
-                for resume_path, resume_text in resumes.items():
-                    logps[(resume_path, str(job_path))] = matcher.strong_logprob(
-                        resume_text, job_text
-                    )
-            for resume_path in resumes:
-                jobs = {
-                    j: lp for (r, j), lp in logps.items() if r == resume_path
+        for job_path in job_paths:
+            if args.time_budget and time.monotonic() - start_time > args.time_budget:
+                print(
+                    f"time budget ({args.time_budget}s) reached, stopping early",
+                    file=sys.stderr,
+                )
+                break
+            job_text = job_path.read_text(encoding="utf-8")
+            for resume_path, resume_text in resumes.items():
+                criteria = None
+                if mode == "criteria":
+                    result = matcher.score_criteria(resume_text, job_text)
+                    probs = result["probs"]
+                    criteria = result["criteria"]
+                elif mode == "category":
+                    probs = matcher.score_category(resume_text, job_text)
+                else:
+                    probs = matcher.score(resume_text, job_text)
+                confidence = probs.get("strong match", max(probs.values()))
+                if confidence < args.min_strong:
+                    continue
+                record = {
+                    "resume_file": resume_path,
+                    "job_file": str(job_path),
+                    "probs": probs,
+                    "top": max(probs, key=probs.get),
                 }
-                probs = torch.softmax(torch.tensor(list(jobs.values())), dim=0)
-                best = max(jobs, key=jobs.get)
-                for (job_path, lp), p in zip(jobs.items(), probs.tolist()):
-                    record = {
-                        "resume_file": resume_path,
-                        "job_file": job_path,
-                        "strong_logprob": lp,
-                        "probs": {"best fit": p},
-                        "top": "best fit" if job_path == best else None,
-                    }
-                    out_f.write(json.dumps(record) + "\n")
-                    out_f.flush()
-        else:
-            for job_path in job_paths:
-                if args.time_budget and time.monotonic() - start_time > args.time_budget:
-                    print(
-                        f"time budget ({args.time_budget}s) reached, stopping early",
-                        file=sys.stderr,
-                    )
-                    break
-                job_text = job_path.read_text(encoding="utf-8")
-                for resume_path, resume_text in resumes.items():
-                    criteria = None
-                    if mode == "criteria":
-                        result = matcher.score_criteria(resume_text, job_text)
-                        probs = result["probs"]
-                        criteria = result["criteria"]
-                    elif mode == "category":
-                        probs = matcher.score_category(resume_text, job_text)
-                    else:
-                        probs = matcher.score(resume_text, job_text)
-                    confidence = probs.get("strong match", max(probs.values()))
-                    if confidence < args.min_strong:
-                        continue
-                    record = {
-                        "resume_file": resume_path,
-                        "job_file": str(job_path),
-                        "probs": probs,
-                        "top": max(probs, key=probs.get),
-                    }
-                    if criteria is not None:
-                        record["criteria"] = criteria
-                    out_f.write(json.dumps(record) + "\n")
-                    out_f.flush()
+                if criteria is not None:
+                    record["criteria"] = criteria
+                out_f.write(json.dumps(record) + "\n")
+                out_f.flush()
     finally:
         if args.out:
             out_f.close()
