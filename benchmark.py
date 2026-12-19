@@ -66,6 +66,8 @@ def pair_score(mode: str, record: dict) -> float:
         return record["probs"]["best fit"]
     if mode == "embed":
         return record["probs"]["similarity"]
+    if mode == "rerank":
+        return record["probs"]["match"]
     if mode == "category":
         return CATEGORY_SCORE[record["top"]]
     return record["probs"]["strong match"]

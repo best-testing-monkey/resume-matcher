@@ -42,7 +42,7 @@ python job_matcher.py --resume cv.md --jobs "jobs/*.md" --mode embed
 
 # benchmark: scores the full resumes/*.md x jobs/*.md sweep into results_<mode>.jsonl
 # and checks the ranking proof (QA roles top, Delphi last) + verdict agreement
-python benchmark.py run <mode>     # classify | criteria | category | rank | embed
+python benchmark.py run <mode>     # classify | criteria | category | rank | embed | rerank
 python benchmark.py check <mode>   # re-check an existing results file
 ```
 
@@ -86,13 +86,17 @@ to a smaller model with generally less reliable scores than the GPU model.
   cached in SQLite via `EmbeddingCache` (`--embed-cache`, default
   `embeddings.sqlite`), keyed by (path, start, end, mtime_ns, model), so
   re-runs only embed what changed; stale mtimes are pruned on write.
+- `Reranker` (used only by `--mode rerank`) asks Qwen3-Reranker-0.6B
+  (`RERANK_MODEL_ID`) one yes/no question per pair under a strict-recruiter
+  `RERANK_INSTRUCTION`. Its prompt is built by hand, not via `_build_prompt`,
+  and the wording of the instruction changes scores a lot (see README).
 - `_expand_patterns` expands glob patterns (or a `--jobs-file` manifest, one
   pattern per line) into a deduplicated, order-preserving `Path` list.
 - `main()` parses args, reads all resumes into memory up front, picks the
   scoring path (`embed` → `Embedder`, a `.gguf` model path → `LlamaMatcher`,
   else `Matcher`), scores every (job, resume) pair, and writes JSONL records
   whose confidence passes `--min-strong` (default 0.3; ignored in rank mode).
-  `--time-budget` (seconds, classify/criteria/category/rank only) checks
+  `--time-budget` (seconds, all modes except embed) checks
   elapsed wall-clock time before each job and stops gracefully once it's
   exceeded, leaving already-written records intact — useful for capping a
   run against a large job pool without reloading the model.

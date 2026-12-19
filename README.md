@@ -4,7 +4,7 @@ Match a pool of resumes against scraped job descriptions using a small local LLM
 Built on Qwen3 (4-bit quantized on GPU; on CPU either bfloat16 via
 HuggingFace transformers or any GGUF quant via llama.cpp) with a
 SemIf-style logit read — no text generation. Prompts use the model's chat
-template with a strict-recruiter system prompt. Five scoring modes
+template with a strict-recruiter system prompt. Six scoring modes
 (`--mode`): `classify` (default) compares the mean log-probability of the
 full phrases "strong match" / "possible match" / "no match"; `criteria`
 scores role, skills, seniority and practical requirements as separate yes/no
@@ -12,7 +12,8 @@ reads; `category` is a constrained yes/no/maybe verdict with a confidence
 factor; `rank` softmaxes the strong-match log-prob across jobs per resume
 (which job fits this CV best); `embed` skips the generative model entirely
 and takes the cosine similarity between bi-encoder embedding vectors of the
-two documents. `benchmark.py` verifies ranking and verdict
+two documents; `rerank` asks the small Qwen3-Reranker-0.6B one yes/no
+question per pair. `benchmark.py` verifies ranking and verdict
 agreement against labeled ground truth.
 
 ## Why this exists
@@ -49,6 +50,7 @@ hundreds of pairs in one run. Output is a lean JSONL of confident matches only.
 pip install torch transformers bitsandbytes accelerate
 # bitsandbytes is only needed on GPU; on CPU: pip install torch transformers accelerate
 # optional: torchao (for --int8), llama-cpp-python (for the GGUF backend)
+# --mode rerank and --mode embed download their own ~1.2 GB models on first use
 ```
 
 ## Example results
@@ -232,6 +234,45 @@ Use it as a coarse pre-filter: shortlist with embeddings, then run the 4B
 logit read on the shortlist for an actual verdict. Cosine similarity is a
 ranking signal, not a calibrated probability — in a homogeneous job pool all
 scores land in a narrow band.
+
+### Rerank mode (`--mode rerank`)
+
+Asks Qwen3-Reranker-0.6B (override with `--rerank-model`) one yes/no question
+per pair under a strict-recruiter instruction; the score is P("yes"). It is
+meant as the requirements check on an embed-mode shortlist on machines where
+the 4B model is too slow:
+
+```bash
+python job_matcher.py --resume cv.md --jobs "shortlist/*.md" --mode rerank --min-strong 0
+```
+
+Full 28-pair sweep on the same phone (aarch64 CPU, no GPU), about 6 minutes
+including model load (~15-19 s per pair with the long CVs, ~10 s with
+cv_100):
+
+| Resume | TAE (overheid) | Java dev (medior) | Tester (RVO) | Delphi specialist |
+|---|---|---|---|---|
+| cv_tim_jansen_compact.md | 0.990 | 0.012 | 0.325 | 0.000 |
+| cv_1000.md | 0.980 | 0.017 | 0.335 | 0.000 |
+| cv_750.md | 0.992 | 0.024 | 0.476 | 0.000 |
+| cv_500.md | 0.994 | 0.004 | 0.268 | 0.000 |
+| cv_250.md | 0.994 | 0.008 | 0.936 | 0.000 |
+| cv_150.md | 0.999 | 0.005 | 0.974 | 0.000 |
+| cv_100.md | 0.999 | 0.178 | 0.986 | 0.000 |
+
+The ranking proof **passes** for both long CVs. Removing Cypress, Playwright
+and TypeScript from the compact CV drops the test-automation job from 0.99 to
+0.37 and the RVO tester job from 0.32 to 0.02.
+
+Caveats:
+
+- **Short CVs score too high** on the RVO tester job (0.94-0.99 against
+  0.27-0.48 for the longer ones). Use a CV of 500 tokens or more.
+- **The instruction wording matters.** With a plain relevance instruction
+  ("retrieve resumes of candidates relevant to it") the compact CV scored 0.95
+  on the tester job and 0.38 on the Java job.
+- **Scores are not calibrated.** Rank with them; the default `--min-strong 0.3`
+  is not a tested cut-off. Only four jobs have been tried.
 
 ### Benchmark verdict
 

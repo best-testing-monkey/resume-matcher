@@ -94,6 +94,12 @@ repository.
   end, mtime_ns, model) so re-runs only embed what changed and future
   smarter sectioning reuses the same key scheme; stale mtimes are pruned
   on write.
+- `Reranker` (used by `--mode rerank`; no other model is loaded) scores a
+  pair with one forward pass of `RERANK_MODEL_ID` (Qwen3-Reranker-0.6B,
+  `--rerank-model` overrides): P("yes") against P("no") under
+  `RERANK_INSTRUCTION`, a strict-recruiter instruction. The prompt layout is
+  the reranker's own, built by hand. float32 on CPU, bfloat16 on CUDA.
+  Records have `probs: {"match": p}` and `top: "match"`.
 - `_expand_patterns(patterns, source_file)` expands glob patterns (or a
   manifest file with one pattern per line, via `--jobs-file`) into a
   deduplicated, order-preserving `Path` list, warning on empty matches.
@@ -139,15 +145,16 @@ CLI flags: `--resume` (single file) or `--resumes` (glob patterns); `--jobs`
 (glob patterns) or `--jobs-file` (manifest, one pattern per line); `--out`
 (output JSONL file, default stdout); `--model` (override model ID; a path
 ending in `.gguf` selects the llama.cpp backend); `--mode
-{classify,criteria,category,rank,embed}` (scoring mode, default classify;
+{classify,criteria,category,rank,embed,rerank}` (scoring mode, default classify;
 `embed` uses the bi-encoder, not the logit-read model); `--embed-model`
 (embedding model for embed mode, default Qwen3-Embedding-0.6B);
+`--rerank-model` (reranker for rerank mode, default Qwen3-Reranker-0.6B);
 `--embed-cache` (SQLite cache for section embeddings, default
 `embeddings.sqlite`);
 `--criteria` (alias for `--mode criteria`); `--int8` (CPU HF backend only:
 int8 weight-only via torchao instead of bf16); `--min-strong` (default 0.3;
 in category mode it thresholds the verdict's confidence; ignored in rank
-mode); `--time-budget` (seconds; classify/criteria/category/rank only —
+mode); `--time-budget` (seconds; all modes except embed —
 stops gracefully once elapsed wall-clock time exceeds it, leaving
 already-written records intact, so a run against a large job pool can be
 capped without reloading the model).

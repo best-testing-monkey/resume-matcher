@@ -22,7 +22,8 @@ CLI usage:
 Modes: classify (default, 3-way full-phrase read), criteria (per-criterion
 yes/no), category (constrained yes/no/maybe verdict with confidence),
 rank (softmax across jobs per resume — which job fits this CV best),
-embed (bi-encoder cosine similarity, cached per file section in SQLite).
+embed (bi-encoder cosine similarity, cached per file section in SQLite),
+rerank (small cross-encoder yes/no read; a cheap requirements check).
 """
 
 import argparse
@@ -47,6 +48,16 @@ from transformers import (
 MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 CPU_MODEL_ID = "Qwen/Qwen3-1.7B"
 EMBED_MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
+RERANK_MODEL_ID = "Qwen/Qwen3-Reranker-0.6B"
+RERANK_SYSTEM_PROMPT = (
+    "Judge whether the Document meets the requirements based on the Query and "
+    'the Instruct provided. Note that the answer can only be "yes" or "no".'
+)
+RERANK_INSTRUCTION = (
+    "You are a strict technical recruiter. Answer yes only if the resume shows "
+    "evidence for every must-have requirement, skill and seniority level in the "
+    "job posting"
+)
 SECTION_CHARS = 8000  # embed documents longer than this in paragraph-packed spans
 OPTIONS = ["strong match", "possible match", "no match"]
 SYSTEM_PROMPT = (
@@ -411,6 +422,42 @@ class Embedder:
         return float(self.embed_document(resume_path) @ self.embed_document(job_path))
 
 
+class Reranker:
+    """Cross-encoder yes/no read with Qwen3-Reranker: one forward pass per pair.
+
+    The prompt layout is the one the reranker was trained on, so it is built
+    by hand instead of with the chat template.
+    """
+
+    def __init__(self, model_id: str = RERANK_MODEL_ID):
+        cuda = torch.cuda.is_available()
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_id,
+            dtype=torch.bfloat16 if cuda else torch.float32,
+            device_map="cuda" if cuda else "cpu",
+        )
+        self.model.eval()
+        self.yes_id = self.tokenizer.convert_tokens_to_ids("yes")
+        self.no_id = self.tokenizer.convert_tokens_to_ids("no")
+
+    @torch.no_grad()
+    def score(self, resume: str, job: str) -> float:
+        """P(yes) that the resume meets the job's requirements."""
+        prompt = (
+            f"<|im_start|>system\n{RERANK_SYSTEM_PROMPT}<|im_end|>\n"
+            f"<|im_start|>user\n<Instruct>: {RERANK_INSTRUCTION}\n"
+            f"<Query>: {job}\n<Document>: {resume}<|im_end|>\n"
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        )
+        ids = self.tokenizer(
+            prompt, add_special_tokens=False, return_tensors="pt"
+        ).to(self.model.device)
+        logits = self.model(**ids, logits_to_keep=1).logits[0, -1]
+        pair = logits[[self.yes_id, self.no_id]].float()
+        return torch.softmax(pair, dim=0)[0].item()
+
+
 def _expand_patterns(patterns: list[str], source_file: str | None) -> list[Path]:
     """Expand glob patterns / manifest file into a concrete, deduplicated path list."""
     paths: list[Path] = []
@@ -451,13 +498,14 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=["classify", "criteria", "category", "rank", "embed"],
+        choices=["classify", "criteria", "category", "rank", "embed", "rerank"],
         default="classify",
         help="Scoring mode: classify (3-way full-phrase read, default), "
         "criteria (per-criterion yes/no), category (constrained "
         "yes/no/maybe verdict with confidence), rank (relative "
         "softmax across jobs per resume), embed (bi-encoder cosine "
-        "similarity, cached per section in SQLite)",
+        "similarity, cached per section in SQLite), rerank (small "
+        "cross-encoder yes/no read)",
     )
     parser.add_argument(
         "--criteria",
@@ -468,6 +516,11 @@ def main():
         "--embed-model",
         default=EMBED_MODEL_ID,
         help=f"Embedding model for --mode embed (default: {EMBED_MODEL_ID})",
+    )
+    parser.add_argument(
+        "--rerank-model",
+        default=RERANK_MODEL_ID,
+        help=f"Reranker model for --mode rerank (default: {RERANK_MODEL_ID})",
     )
     parser.add_argument(
         "--embed-cache",
@@ -493,7 +546,8 @@ def main():
         type=float,
         default=0.3,
         help="Minimum P(strong match) to write a record (default: 0.3); "
-        "in category mode, minimum confidence of the verdict; "
+        "in category mode, minimum confidence of the verdict; in embed and "
+        "rerank mode, minimum similarity / match score; "
         "ignored in rank mode",
     )
     parser.add_argument(
@@ -546,6 +600,33 @@ def main():
                         "job_file": job_path,
                         "probs": {"similarity": sim},
                         "top": "similarity",
+                    }
+                    out_f.write(json.dumps(record) + "\n")
+                    out_f.flush()
+            return
+
+        if mode == "rerank":
+            reranker = Reranker(args.rerank_model)
+            scored = 0
+            for job_path in job_paths:
+                if args.time_budget and time.monotonic() - start_time > args.time_budget:
+                    print(
+                        f"time budget ({args.time_budget}s) reached, stopping early "
+                        f"({scored} pairs scored)",
+                        file=sys.stderr,
+                    )
+                    break
+                job_text = job_path.read_text(encoding="utf-8")
+                for resume_path, resume_text in resumes.items():
+                    p = reranker.score(resume_text, job_text)
+                    scored += 1
+                    if p < args.min_strong:
+                        continue
+                    record = {
+                        "resume_file": resume_path,
+                        "job_file": str(job_path),
+                        "probs": {"match": p},
+                        "top": "match",
                     }
                     out_f.write(json.dumps(record) + "\n")
                     out_f.flush()
