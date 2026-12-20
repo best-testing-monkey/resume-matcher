@@ -87,10 +87,9 @@ Resumes under 220 words (about 500 tokens) print a reliability warning.
 
 ## Example results
 
-> The Qwen3-1.7B and llama.cpp (GGUF) numbers below were measured before two
-> prompt fixes: 1.7B now gets thinking switched off in its chat template, and
-> llama.cpp now reads the chat markers as special tokens. Re-run the benchmark
-> before relying on them.
+> The llama.cpp (GGUF) numbers in the laptop sweep below were measured before a
+> prompt fix (the chat markers are now read as special tokens). Re-run the
+> benchmark before relying on them. The Qwen3-1.7B numbers are current.
 
 Real run: one CV (senior test automation engineer) in 6 length variants plus a
 compact version, scored against 4 scraped freelance job listings. Cells show
@@ -99,21 +98,22 @@ full-phrase scoring, `--min-strong 0.0`:
 
 | Resume | TAE (overheid) | Java dev (medior) | Tester (RVO) | Delphi specialist |
 |---|---|---|---|---|
-| cv_tim_jansen_compact.md | 0.51/0.15 | 0.42/0.11 | 0.51/0.15 | 0.41/0.12 |
-| cv_1000.md | 0.55/0.18 | 0.55/0.12 | 0.63/0.11 | 0.50/0.11 |
-| cv_750.md | 0.50/0.11 | 0.52/0.12 | 0.52/0.12 | 0.58/0.11 |
-| cv_500.md | 0.44/0.11 | 0.44/0.11 | 0.48/0.14 | 0.51/0.10 |
-| cv_250.md | 0.44/0.11 | 0.50/0.11 | 0.36/0.17 | 0.41/0.13 |
-| cv_150.md | 0.50/0.11 | 0.47/0.11 | 0.38/0.14 | 0.50/0.16 |
-| cv_100.md | 0.40/0.09 | 0.42/0.09 | 0.39/0.16 | 0.44/0.11 |
+| cv_tim_jansen_compact.md | 1.00/0.00 | 0.06/0.94 | 0.53/0.47 | 0.00/1.00 |
+| cv_1000.md | 1.00/0.00 | 0.00/1.00 | 1.00/0.00 | 0.15/0.85 |
+| cv_750.md | 1.00/0.00 | 0.98/0.02 | 1.00/0.00 | 0.40/0.59 |
+| cv_500.md | 1.00/0.00 | 0.55/0.43 | 0.95/0.05 | 0.00/1.00 |
+| cv_250.md | 1.00/0.00 | 0.18/0.80 | 1.00/0.00 | 0.00/1.00 |
+| cv_150.md | 1.00/0.00 | 0.00/0.99 | 0.96/0.04 | 0.00/1.00 |
+| cv_100.md | 0.99/0.00 | 0.16/0.80 | 0.94/0.03 | 0.01/0.99 |
 
-Runtime on a 6-core aarch64 CPU (11 GB RAM, no GPU): 74 min for 28 pairs
-(~2.6 min/pair; full-phrase scoring costs one forward pass per option).
-Compared to first-token scoring, probabilities are far less inflated (nothing
-saturates near 1.0) but the 1.7B model still ranks weak fits too close to
-good ones — the off-target Delphi role stays within ~0.1 of the QA roles.
-Treat scores as rough rankings; the GPU model (Qwen3-4B-Instruct-2507)
-discriminates noticeably better.
+All 14 QA pairs reach the 0.2 cut-off, as do 3 of the 14 Java and Delphi pairs.
+The ranking proof passes for the compact CV and **fails for cv_1000**, where
+Delphi (0.15) ranks above Java (0.00). Many scores sit at 0.00 or 1.00, so they
+cannot rank good matches against each other.
+
+Runtime with the CLI on a 6-core aarch64 CPU (11 GB RAM, no GPU) was measured at
+74 min for 28 pairs (~2.6 min/pair; full-phrase scoring costs one forward pass
+per option).
 
 ### Criteria mode (`--mode criteria`)
 
@@ -129,16 +129,15 @@ tried, even the 100-token CV against the Delphi role.
 
 ### Category mode (`--mode category`)
 
-The 1.7B numbers in this section predate the prompt fix and have not been rerun.
-
 Uses single-token labels yes/no/maybe — multi-token labels are unusable here:
 "mismatch" tokenizes with a highly predictable tail, which inflates its mean
 log-probability so much that *every* pair scored P(mismatch) = 1.0 regardless
 of prompt (6 prompt variants tried). With yes/no/maybe the same saturation
-flips direction: full sweep (28 pairs, ~2h10m) returned "yes" for every pair,
-including both short CVs against the Delphi role. Verdict agreement vs ground
-truth: 14/28 — exactly the all-yes baseline. Not usable with the CPU fallback
-model.
+flips direction: before the prompt fix, the full sweep (28 pairs, ~2h10m) said
+"yes" to every pair. After it (`results_category.jsonl`) verdict agreement with
+ground truth is 19/28: all 14 QA pairs are "yes", but so are 6 of the 7 Java
+pairs; Delphi gets 4 "no", 1 "maybe" and 2 "yes". The ranking proof fails. Not
+usable with the CPU fallback model.
 
 ### llama.cpp (GGUF) backend
 
@@ -208,7 +207,7 @@ regardless of CPU or GPU:
 | criteria | reduced 8-pair sample only (overlapped with an unrelated build on this run, so the number is unreliable) | **3m59s** (full 28 pairs, ~8.5s/pair) | — |
 
 Category mode's 28/28 ground-truth agreement is a large improvement over the
-1.7B CPU fallback's 14/28 (the all-"yes" baseline, above) — the 4B model,
+1.7B CPU fallback's 19/28 (above) — the 4B model,
 not the option-encoding, was the limiting factor there.
 
 The bitsandbytes 4-bit GPU path (this repo's default `--model` behavior on
@@ -244,9 +243,8 @@ Benchmark (Qwen3-Embedding-0.6B, cosine similarity, 6-core aarch64 CPU):
 | cv_100.md | 0.703 | 0.505 | 0.663 | 0.386 |
 
 Every CV variant ranks TAE > RVO > Java > Delphi, so the ranking proof
-**passes for both long CVs** — and with far wider margins than any 1.7B
-logit-read mode (QA roles ~0.65-0.74 vs Delphi ~0.35-0.39, where classify
-mode kept everything within ~0.1). Scores are stable across CV lengths —
+**passes for both long CVs**, with even steps between the jobs (QA roles
+~0.65-0.74, Java ~0.49, Delphi ~0.35-0.39). Scores are stable across CV lengths —
 even the 100-token CV ranks correctly, though that is topical agreement
 more than requirement checking.
 
@@ -332,8 +330,8 @@ phone; each cell is compact CV / cv_1000:
 |---|---|---|---|---|---|
 | embed | 0.74 / 0.73 | 0.65 / 0.65 | 0.49 / 0.49 | 0.36 / 0.37 | pass |
 | rank | 0.99 / 0.98 | 0.33 / 0.34 | 0.01 / 0.02 | 0.00 / 0.00 | pass |
-| classify, 1.7B (before prompt fix) | 0.51 / 0.56 | 0.51 / 0.63 | 0.42 / 0.55 | 0.41 / 0.50 | pass, narrowly |
-| category, 1.7B (before prompt fix) | yes / yes | yes / yes | yes / yes | yes / yes | fail |
+| classify, 1.7B | 1.00 / 1.00 | 0.53 / 1.00 | 0.06 / 0.00 | 0.00 / 0.15 | fails on cv_1000 |
+| category, 1.7B | yes / yes | yes / yes | yes / yes | no / yes | fail |
 | criteria, 1.7B | 0.09 / 1.00 | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 | pass, but hides RVO |
 | criteria, 4B Q4_K_M | 1.00 / 1.00 | 1.00 / 1.00 | 0.03 / 0.01 | 0.00 / 0.00 | pass |
 

@@ -109,9 +109,10 @@ to a smaller model with generally less reliable scores than the GPU model.
 ### Choosing a mode
 
 Per the README's benchmark runs on the CPU fallback model (Qwen3-1.7B):
-`classify`, `criteria` and `embed` pass the ranking proof (QA roles ranked above
-the off-target Delphi role), but `criteria` still scores some good matches near
-zero. `category` saturated to all-"yes" (not rerun since the prompt fix). `embed` is also the cheapest to rerun
+`criteria` and `embed` pass the ranking proof (QA roles ranked above Java, the
+off-target Delphi role last), but `criteria` scores some good matches near zero.
+`classify` separates QA from the rest but fails the proof on cv_1000 (Delphi
+above Java). `category` says "yes" to most non-Delphi pairs and fails. `embed` is also the cheapest to rerun
 at scale (SQLite-cached, near-free after first pass) and is meant as a
 coarse pre-filter before running a logit-read mode on the shortlist. These
 failure modes are specific to the small CPU model; re-verify before trusting
