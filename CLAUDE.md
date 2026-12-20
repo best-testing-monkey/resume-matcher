@@ -117,8 +117,9 @@ off-target Delphi role last), but `criteria` scores some good matches near zero.
 above Java). `category` says "yes" to most non-Delphi pairs and fails. `embed` is also the cheapest to rerun
 at scale (SQLite-cached, near-free after first pass) and is meant as a
 coarse pre-filter before running a logit-read mode on the shortlist. These
-failure modes are specific to the small CPU model; re-verify before trusting
-category/criteria mode output from the 4B GPU model.
+failure modes are specific to the small CPU model; On Qwen3-4B Q4_K_M
+(phone, `results_*_4b_q4.jsonl`) classify, category and criteria all pass, and
+category agrees with ground truth 28/28.
 
 `rank` also passes the ranking proof on CPU. README "Small models tried and not
 adopted" records what was already tested for matching under 1.7B.

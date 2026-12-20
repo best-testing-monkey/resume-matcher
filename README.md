@@ -350,13 +350,24 @@ phone; each cell is compact CV / cv_1000:
 | classify, 1.7B | 1.00 / 1.00 | 0.53 / 1.00 | 0.06 / 0.00 | 0.00 / 0.15 | fails on cv_1000 |
 | category, 1.7B | yes / yes | yes / yes | yes / yes | no / yes | fail |
 | criteria, 1.7B | 0.09 / 1.00 | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 | pass, but hides RVO |
+| classify, 4B Q4_K_M | 1.00 / 1.00 | 1.00 / 1.00 | 0.46 / 0.57 | 0.00 / 0.00 | pass |
+| category, 4B Q4_K_M | yes / yes | yes / yes | maybe / maybe | no / no | pass |
 | criteria, 4B Q4_K_M | 1.00 / 1.00 | 1.00 / 1.00 | 0.03 / 0.01 | 0.00 / 0.00 | pass |
 
 The 1.7B probabilities are weakly calibrated: usable as an indicator, not a
 decision.
 
-In the earlier laptop sweep on Qwen3-4B (GGUF, before the llama.cpp fix), **classify, criteria,
-category and embed mode all pass** the ranking proof — see the full sweep table in the GGUF
+The 4B Q4_K_M rows were run on the phone with the current prompts and prompt
+reuse (`results_classify_4b_q4.jsonl`, `results_category_4b_q4.jsonl`,
+`results_criteria_4b_q4.jsonl`). The full 56-pair `classify` and `category`
+sweeps took about 35 minutes together (20 to 70 s per pair). `classify`: all 14
+QA pairs reach 0.2 and 2 of the 14 Java and Delphi pairs do (Java on the two long
+CVs, 0.57 and 0.46). `category`: verdict agreement 28/28 (14 QA "yes", 7 Java
+"maybe", 7 Delphi "no"), against 19/28 on 1.7B. Only one candidate and four jobs,
+so treat this as a sanity check, not a measured accuracy.
+
+In the laptop sweep on Qwen3-4B (GGUF, before the llama.cpp fix) and the phone
+sweep above, **classify, criteria, category and embed mode all pass** the ranking proof — see the full sweep table in the GGUF
 section above. The 1.7B CPU fallback's weak results in criteria/category
 were a model-capacity limitation, not a flaw in those scoring methods.
 
