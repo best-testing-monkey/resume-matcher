@@ -84,6 +84,15 @@ discriminates noticeably better.
 
 ### Criteria mode (`--mode criteria`)
 
+Rerun after the prompt fix (all 28 pairs, `results_criteria.jsonl`): the 1.7B
+model no longer answers "yes" to everything and passes the ranking proof, but
+it is still unreliable. Only 8 of the 14 QA pairs reach the 0.2 cut-off, and
+the compact CV gets 0.000 on all four criteria for the RVO tester role. On the
+4B Q4_K_M GGUF (`results_criteria_4b_q4.jsonl`) 14 of 14 QA pairs and 1 of 14
+Java/Delphi pairs reach it, though most QA scores saturate at 1.000.
+
+The benchmark below predates the prompt fix.
+
 Benchmark: 2 CVs (longest and shortest) x 2 jobs (on-target tester role,
 off-target Delphi role), 34 min for 4 pairs (~8.6 min/pair; one forward pass
 per criterion). Result: P(yes) saturates at 1.000 for every criterion on every
@@ -268,13 +277,13 @@ Caveats:
 
 `python benchmark.py check <mode>` verifies the ranking proof (QA roles top,
 Delphi last, for cv_1000 and cv_tim_jansen_compact). On Qwen3-1.7B the proof
-**passes only in classify mode** (both long CVs; see table above) — and in
+**passes in classify and criteria mode** (both long CVs; see above) — and in
 **embed mode**, where Qwen3-Embedding-0.6B passes with wide margins. The
 absolute probabilities remain weakly calibrated — usable as an indicator,
 not a decision.
 
 On Qwen3-4B (GGUF, CPU or GPU-offloaded via `--gpu-layers`), **classify, criteria,
 category and embed mode all pass** the ranking proof — see the full sweep table in the GGUF
-section above. The 1.7B CPU fallback's failures in criteria/category
+section above. The 1.7B CPU fallback's weak results in criteria/category
 were a model-capacity limitation, not a flaw in those scoring methods.
 
