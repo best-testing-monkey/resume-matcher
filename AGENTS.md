@@ -16,11 +16,13 @@ The project files:
 - `job_matcher.py` — the whole implementation (library + CLI)
 - `benchmark.py` — runs scoring sweeps per mode and checks ranking/verdict
   agreement against labeled ground truth
-- `README.md` — usage and requirements documentation
+- `build_report.py` — turns embed-mode JSONL into a markdown/HTML report
+- `geo.py`, `geo_data.py` — travel-time estimates for job locations, tested by
+  `tests/test_geo.py`
+- `README.md` — usage, requirements and benchmark documentation
 
 There is no packaging metadata (no `pyproject.toml`, `setup.py`, or
-`requirements.txt`), no test suite, no CI configuration, and it is not a git
-repository.
+`requirements.txt`) and no CI configuration.
 
 ## Technology stack and runtime architecture
 
@@ -111,8 +113,8 @@ repository.
 
 ## Build and test commands
 
-There is no build step and no test suite — nothing is packaged. Verification is
-manual:
+There is no build step — nothing is packaged. `python -m pytest
+tests/test_geo.py` covers `geo.py`; the matcher is verified manually:
 
 ```bash
 pip install torch transformers bitsandbytes accelerate
@@ -175,7 +177,7 @@ category mode, verdict agreement vs ground truth. `python benchmark.py check
 
 ## Testing instructions
 
-No automated tests exist. If you add or change scoring logic, verify it
+The matcher has no automated tests (only `geo.py` does). If you add or change scoring logic, verify it
 end-to-end with a real small run (a couple of resume/job files) and
 inspect the JSONL output. Note that `Matcher()` downloads the model from
 Hugging Face on first use, so full verification requires network access;

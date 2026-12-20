@@ -52,6 +52,39 @@ pip install torch transformers bitsandbytes accelerate
 # --mode rank and --mode embed download their own ~1.2 GB models on first use
 ```
 
+## Usage
+
+```bash
+python job_matcher.py --resume cv.md --jobs "jobs/*.md"                  # classify (default)
+python job_matcher.py --resume cv.md --jobs "jobs/*.md" --mode embed     # coarse pre-filter
+python job_matcher.py --resumes "pool/*.md" --jobs "jobs/**/*.md" --mode rank --out results.jsonl
+```
+
+| Flag | Meaning |
+|---|---|
+| `--resume`, `--resumes` | one resume file, or glob pattern(s) |
+| `--jobs`, `--jobs-file` | glob pattern(s), or a file with one pattern per line |
+| `--mode` | `classify`, `criteria` (alias `--criteria`), `category`, `embed`, `rank` |
+| `--min-strong` | cut-off for writing a record (default 0.2) |
+| `--out` | JSONL output file (default stdout) |
+| `--model` | override the model; a `.gguf` path selects llama.cpp |
+| `--embed-model`, `--embed-cache` | embed mode model and SQLite cache |
+| `--rank-model` | rank mode model |
+| `--int8`, `--gpu-layers` | CPU int8 weights (HF); GPU offload (GGUF) |
+| `--time-budget` | stop after this many seconds, keeping written records (not in embed mode) |
+
+Resumes under 220 words (about 500 tokens) print a reliability warning.
+
+## Other files
+
+- `benchmark.py run <mode>` scores `resumes/*.md` against `jobs/*.md` into
+  `results_<mode>.jsonl` and checks the ranking proof; `check <mode>` re-checks.
+- `build_report.py results.jsonl --out-dir reports` turns embed-mode output into
+  a markdown and HTML report.
+- `geo.py` and `geo_data.py` estimate car and public-transport travel time to a
+  job location (estimates, not routing). Test with
+  `python -m pytest tests/test_geo.py` (needs `pytest`).
+
 ## Example results
 
 > The Qwen3-1.7B and llama.cpp (GGUF) numbers below were measured before two
@@ -91,18 +124,12 @@ the compact CV gets 0.000 on all four criteria for the RVO tester role. On the
 4B Q4_K_M GGUF (`results_criteria_4b_q4.jsonl`) 14 of 14 QA pairs and 1 of 14
 Java/Delphi pairs reach it, though most QA scores saturate at 1.000.
 
-The benchmark below predates the prompt fix.
-
-Benchmark: 2 CVs (longest and shortest) x 2 jobs (on-target tester role,
-off-target Delphi role), 34 min for 4 pairs (~8.6 min/pair; one forward pass
-per criterion). Result: P(yes) saturates at 1.000 for every criterion on every
-pair — even the 100-token CV against the Delphi role gets "yes" on role fit,
-skills, seniority and practical requirements. The 1.7B model is too sycophantic
-for binary yes/no questions, so criteria mode is not usable with the CPU
-fallback model. It may still be worthwhile with the 4B GPU model, where the
-per-criterion breakdown doubles as an explanation of the verdict.
+Before the prompt fix, P(yes) was 1.000 for every criterion on the 4 pairs
+tried, even the 100-token CV against the Delphi role.
 
 ### Category mode (`--mode category`)
+
+The 1.7B numbers in this section predate the prompt fix and have not been rerun.
 
 Uses single-token labels yes/no/maybe — multi-token labels are unusable here:
 "mismatch" tokenizes with a highly predictable tail, which inflates its mean
@@ -273,16 +300,47 @@ Caveats:
 - **Scores are not calibrated.** Rank with them; the default `--min-strong 0.2`
   is not a tested cut-off. Only four jobs have been tried.
 
+### Small models tried and not adopted
+
+Tried on the phone for matching with models under 1.7B. The code for these is
+not in the repo, and only the sample CVs and four jobs were used.
+
+- **Qwen3-0.6B, classify.** On the compact CV it barely separated the jobs: TAE
+  0.70, Java 0.66, RVO 0.55, Delphi 0.54.
+- **Qwen3-Reranker-0.6B, one question per criterion** (the four `criteria`
+  texts, combined the same way). It passed the ranking proof; 13 of 14 QA pairs
+  and 1 of 14 Java/Delphi pairs reached 0.2, at about 60 s per pair. The four
+  answers mostly moved together, so it did not say why a job failed: a junior
+  version of the compact CV still got 0.97 and 0.76 on seniority, and a non-Dutch
+  version 0.97 and 0.48 on practical requirements (TAE and RVO jobs).
+- **Qwen3.5-0.8B (Q8_0 GGUF), classify.** Failed the ranking proof: Delphi
+  ranked above Java for all 7 CVs, and every score was between 0.27 and 0.62.
+- **Qwen3.5-0.8B, criteria.** None of the 28 pairs reached 0.2, and changes to
+  the CV moved all four criteria together.
+
+Under `transformers`, Qwen3.5 fell back to a reference implementation that took
+about 2 minutes for a 78-token prompt on this CPU; llama.cpp took about 14 s per
+pass on the longest CV.
+
 ### Benchmark verdict
 
 `python benchmark.py check <mode>` verifies the ranking proof (QA roles top,
-Delphi last, for cv_1000 and cv_tim_jansen_compact). On Qwen3-1.7B the proof
-**passes in classify and criteria mode** (both long CVs; see above) — and in
-**embed mode**, where Qwen3-Embedding-0.6B passes with wide margins. The
-absolute probabilities remain weakly calibrated — usable as an indicator,
-not a decision.
+Delphi last, for cv_1000 and cv_tim_jansen_compact). Latest results from the
+phone; each cell is compact CV / cv_1000:
 
-On Qwen3-4B (GGUF, CPU or GPU-offloaded via `--gpu-layers`), **classify, criteria,
+| Mode | TAE | Tester (RVO) | Java | Delphi | Proof |
+|---|---|---|---|---|---|
+| embed | 0.74 / 0.73 | 0.65 / 0.65 | 0.49 / 0.49 | 0.36 / 0.37 | pass |
+| rank | 0.99 / 0.98 | 0.33 / 0.34 | 0.01 / 0.02 | 0.00 / 0.00 | pass |
+| classify, 1.7B (before prompt fix) | 0.51 / 0.56 | 0.51 / 0.63 | 0.42 / 0.55 | 0.41 / 0.50 | pass, narrowly |
+| category, 1.7B (before prompt fix) | yes / yes | yes / yes | yes / yes | yes / yes | fail |
+| criteria, 1.7B | 0.09 / 1.00 | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 | pass, but hides RVO |
+| criteria, 4B Q4_K_M | 1.00 / 1.00 | 1.00 / 1.00 | 0.03 / 0.01 | 0.00 / 0.00 | pass |
+
+The 1.7B probabilities are weakly calibrated: usable as an indicator, not a
+decision.
+
+In the earlier laptop sweep on Qwen3-4B (GGUF, before the llama.cpp fix), **classify, criteria,
 category and embed mode all pass** the ranking proof — see the full sweep table in the GGUF
 section above. The 1.7B CPU fallback's weak results in criteria/category
 were a model-capacity limitation, not a flaw in those scoring methods.

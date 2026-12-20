@@ -16,8 +16,9 @@ match", "no match"]`) after a chat-templated prompt. Output is a lean JSONL
 stream of matches above a confidence threshold.
 
 There is no packaging metadata (no `pyproject.toml`/`setup.py`/
-`requirements.txt`) and no test suite or CI — this is intentional single-file
-scaffolding (see Code style below), not an oversight to fix.
+`requirements.txt`) and no CI — this is intentional single-file scaffolding
+(see Code style below), not an oversight to fix. The only tests are
+`tests/test_geo.py`, for the travel-time helper.
 
 ## Commands
 
@@ -46,7 +47,11 @@ python benchmark.py run <mode>     # classify | criteria | category | embed | ra
 python benchmark.py check <mode>   # re-check an existing results file
 ```
 
-There is no automated test suite. If you change scoring logic, verify
+`build_report.py` turns embed-mode JSONL into a markdown/HTML report, and
+`geo.py`/`geo_data.py` estimate travel times (`python -m pytest
+tests/test_geo.py`). Neither is imported by `job_matcher.py`.
+
+The matcher itself has no automated tests. If you change scoring logic, verify
 end-to-end with a small real run (a couple of resume/job files) and inspect
 the JSONL output — `Matcher()` downloads the model from Hugging Face on first
 use, so full verification needs network access. CPU-only machines fall back
@@ -111,6 +116,9 @@ at scale (SQLite-cached, near-free after first pass) and is meant as a
 coarse pre-filter before running a logit-read mode on the shortlist. These
 failure modes are specific to the small CPU model; re-verify before trusting
 category/criteria mode output from the 4B GPU model.
+
+`rank` also passes the ranking proof on CPU. README "Small models tried and not
+adopted" records what was already tested for matching under 1.7B.
 
 ## Code style
 
