@@ -65,7 +65,8 @@ There is no packaging metadata (no `pyproject.toml`, `setup.py`, or
 - `_BaseMatcher` holds the shared scoring logic: `_build_prompt` applies the
   tokenizer's chat template with `SYSTEM_PROMPT` (overridable per mode);
   `score(resume, job)` softmaxes the per-option mean log-probs from the
-  backend-specific `_option_logprobs` and returns `{option: probability}`.
+  backend-specific `_option_logprobs(prompts, options)`, which reads the tokens
+  all prompts share once, and returns `{option: probability}`.
   `score_criteria` answers each `CRITERIA` entry as a yes/no logit read
   (`--mode criteria`, also reachable via the `--criteria` alias).
   `score_category` is a constrained yes/no/maybe read with a confidence
@@ -79,7 +80,8 @@ There is no packaging metadata (no `pyproject.toml`, `setup.py`, or
   `torch.cuda.empty_cache()` (CUDA only).
 - `LlamaMatcher(_BaseMatcher)` is the llama.cpp backend: constructed with a
   GGUF file path, it tokenizes/evaluates via `llama_cpp.Llama`
-  (`llm.reset(); llm.eval(tokens)`, reading `llm.scores`) and uses the HF
+  (`llm.eval`, rewinding with `llm.n_tokens` except on recurrent/hybrid
+  models, reading `llm.scores`) and uses the HF
   tokenizer only for chat-template formatting.
 - `Embedder` (used by `--mode embed`; the logit-read matcher is not loaded
   in this mode) embeds documents with a bi-encoder (`EMBED_MODEL_ID`

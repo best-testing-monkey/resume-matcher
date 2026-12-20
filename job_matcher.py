@@ -26,6 +26,7 @@ rank (small cross-encoder yes/no read; a cheap requirements check).
 """
 
 import argparse
+import copy
 import glob
 import json
 import os
@@ -84,6 +85,15 @@ def _default_model_id() -> str:
     return MODEL_ID if torch.cuda.is_available() else CPU_MODEL_ID
 
 
+def _shared_prefix(sequences: list[list[int]]) -> int:
+    """Number of leading tokens all sequences share, leaving each at least one."""
+    limit = min(len(s) for s in sequences) - 1
+    n = 0
+    while n < limit and all(s[n] == sequences[0][n] for s in sequences):
+        n += 1
+    return n
+
+
 class _BaseMatcher:
     """Shared prompt building and scoring. Subclasses provide _option_logprobs."""
 
@@ -118,7 +128,7 @@ class _BaseMatcher:
     def score(self, resume: str, job: str) -> dict[str, float]:
         """Score one (resume, job) pair. Returns {option: probability}."""
         prompt = self._build_prompt(resume, job)
-        logps = torch.tensor(self._option_logprobs(prompt, self.options))
+        logps = torch.tensor(self._option_logprobs([prompt], self.options)[0])
         probs = torch.softmax(logps, dim=0)
         return dict(zip(self.options, probs.tolist()))
 
@@ -133,7 +143,7 @@ class _BaseMatcher:
         prompt = self._build_prompt(
             resume, job, question=CATEGORY_QUESTION, system=CATEGORY_SYSTEM_PROMPT
         )
-        logps = torch.tensor(self._option_logprobs(prompt, CATEGORIES))
+        logps = torch.tensor(self._option_logprobs([prompt], CATEGORIES)[0])
         probs = torch.softmax(logps, dim=0)
         return dict(zip(CATEGORIES, probs.tolist()))
 
@@ -147,12 +157,16 @@ class _BaseMatcher:
         per_criterion: dict[str, float] = {}
         p_all_yes = 1.0
         p_all_no = 1.0
-        for criterion in CRITERIA:
-            prompt = self._build_prompt(
-                resume, job, f"Is it true that {criterion}? Answer yes or no."
+        prompts = [
+            self._build_prompt(
+                resume, job, f"Is it true that {c}? Answer yes or no."
             )
-            logps = torch.tensor(self._option_logprobs(prompt, ["yes", "no"]))
-            p_yes, p_no = torch.softmax(logps, dim=0).tolist()
+            for c in CRITERIA
+        ]
+        for criterion, logps in zip(
+            CRITERIA, self._option_logprobs(prompts, ["yes", "no"])
+        ):
+            p_yes, p_no = torch.softmax(torch.tensor(logps), dim=0).tolist()
             per_criterion[criterion] = p_yes
             p_all_yes *= p_yes
             p_all_no *= p_no
@@ -210,21 +224,42 @@ class Matcher(_BaseMatcher):
         self.model.eval()
 
     @torch.no_grad()
-    def _option_logprobs(self, prompt: str, options: list[str]) -> list[float]:
-        """Mean log-probability of each full option phrase given the prompt."""
-        prompt_ids = self.tokenizer(prompt, add_special_tokens=False)["input_ids"]
+    def _option_logprobs(
+        self, prompts: list[str], options: list[str]
+    ) -> list[list[float]]:
+        """Mean log-probability of each option phrase after each prompt.
+
+        The tokens all prompts share are read once and reused.
+        """
+        ids = [
+            self.tokenizer(p, add_special_tokens=False)["input_ids"] for p in prompts
+        ]
+        option_ids = [
+            self.tokenizer.encode(o, add_special_tokens=False) for o in options
+        ]
+        n = _shared_prefix(ids)
+        device = self.model.device
+        shared = self.model(
+            torch.tensor([ids[0][:n]], device=device),
+            use_cache=True,
+            logits_to_keep=1,
+        ).past_key_values
         results = []
-        for o in options:
-            option_ids = self.tokenizer.encode(o, add_special_tokens=False)
-            ids = torch.tensor(
-                [prompt_ids + option_ids], device=self.model.device
-            )
-            logits = self.model(ids).logits[0]
-            start = len(prompt_ids) - 1
-            option_logits = logits[start : start + len(option_ids)]
-            logps = torch.log_softmax(option_logits, dim=-1)
-            token_logps = logps[range(len(option_ids)), option_ids]
-            results.append(token_logps.mean().item())
+        for prompt_ids in ids:
+            rest = prompt_ids[n:]
+            seen: dict[tuple[int, ...], torch.Tensor] = {}
+            scores = []
+            for option in option_ids:
+                tail = tuple(rest + option[:-1])
+                if tail not in seen:
+                    logits = self.model(
+                        torch.tensor([tail], device=device),
+                        past_key_values=copy.deepcopy(shared),
+                    ).logits[0]
+                    seen[tail] = torch.log_softmax(logits[len(rest) - 1 :], dim=-1)
+                token_logps = seen[tail][range(len(option)), option]
+                scores.append(token_logps.mean().item())
+            results.append(scores)
         return results
 
     def __del__(self):
@@ -249,6 +284,7 @@ class LlamaMatcher(_BaseMatcher):
         n_ctx: int = 8192,
         n_gpu_layers: int = 0,
     ):
+        import llama_cpp
         from llama_cpp import Llama
 
         self.options = options
@@ -261,27 +297,53 @@ class LlamaMatcher(_BaseMatcher):
             n_gpu_layers=n_gpu_layers,
             verbose=False,
         )
+        model = self.llm._model.model
+        self.can_rewind = not (
+            llama_cpp.llama_model_is_recurrent(model)
+            or llama_cpp.llama_model_is_hybrid(model)
+        )
 
-    def _option_logprobs(self, prompt: str, options: list[str]) -> list[float]:
-        """Mean log-probability of each full option phrase given the prompt."""
+    def _option_logprobs(
+        self, prompts: list[str], options: list[str]
+    ) -> list[list[float]]:
+        """Mean log-probability of each option phrase after each prompt.
+
+        The tokens all prompts share are read once and reused, except on
+        recurrent and hybrid models, which cannot be rewound.
+        """
         import numpy as np
 
-        prompt_tokens = self.llm.tokenize(
-            prompt.encode("utf-8"), add_bos=True, special=True
-        )
+        tokens = [
+            self.llm.tokenize(p.encode("utf-8"), add_bos=True, special=True)
+            for p in prompts
+        ]
+        option_tokens = [
+            self.llm.tokenize(o.encode("utf-8"), add_bos=False) for o in options
+        ]
+        n = _shared_prefix(tokens) if self.can_rewind else 0
+        self.llm.reset()
+        if n:
+            self.llm.eval(tokens[0][:n])
         results = []
-        for o in options:
-            option_tokens = self.llm.tokenize(o.encode("utf-8"), add_bos=False)
-            self.llm.reset()
-            self.llm.eval(prompt_tokens + option_tokens)
-            base = len(prompt_tokens) - 1
-            logps = []
-            for i, t in enumerate(option_tokens):
-                row = np.asarray(self.llm.scores[base + i], dtype=np.float64)
-                logps.append(
+        for prompt_tokens in tokens:
+            rest = prompt_tokens[n:]
+            seen: dict[tuple[int, ...], np.ndarray] = {}
+            scores = []
+            for option in option_tokens:
+                tail = tuple(rest + option[:-1])
+                if tail not in seen:
+                    self.llm.n_tokens = n
+                    self.llm.eval(tail)
+                    seen[tail] = np.array(
+                        self.llm.scores[n + len(rest) - 1 : n + len(tail)],
+                        dtype=np.float64,
+                    )
+                logps = [
                     row[t] - row.max() - np.log(np.exp(row - row.max()).sum())
-                )
-            results.append(sum(logps) / len(logps))
+                    for row, t in zip(seen[tail], option)
+                ]
+                scores.append(sum(logps) / len(logps))
+            results.append(scores)
         return results
 
 

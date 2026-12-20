@@ -112,8 +112,25 @@ Delphi (0.15) ranks above Java (0.00). Many scores sit at 0.00 or 1.00, so they
 cannot rank good matches against each other.
 
 Runtime with the CLI on a 6-core aarch64 CPU (11 GB RAM, no GPU) was measured at
-74 min for 28 pairs (~2.6 min/pair; full-phrase scoring costs one forward pass
-per option).
+74 min for 28 pairs (~2.6 min/pair), before prompt reuse (below) was added.
+
+### Prompt reuse
+
+The text that a pair's prompts share (system prompt, job and resume) is read
+once; each option or criterion only adds its own few tokens. One short pair
+(cv_250 x Java), old versus new, on the phone:
+
+| Model | classify | category | criteria |
+|---|---|---|---|
+| Qwen3-1.7B (HF) | 49s → 25s | 55s → 21s | 146s → 39s |
+| Qwen3-4B Q4_K_M (llama.cpp) | 53s → 21s | 54s → 18s | 147s → 23s |
+
+Scores can move slightly, because low-precision models round differently when
+the text arrives in two parts: up to 0.05 on 1.7B (bfloat16) and 0.06 on a
+mid-range 4B Q4 criterion. In float32 (Qwen3-0.6B) old and new agree to within
+0.00001. The timings and saved results elsewhere in this file were produced
+without reuse unless stated. Recurrent and hybrid GGUF models (for example
+Qwen3.5) cannot be rewound, so llama.cpp rereads the whole prompt for them.
 
 ### Criteria mode (`--mode criteria`)
 

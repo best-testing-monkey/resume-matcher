@@ -67,7 +67,8 @@ to a smaller model with generally less reliable scores than the GPU model.
 - `_BaseMatcher` holds shared scoring logic: `_build_prompt` applies the
   tokenizer's chat template with a per-mode `SYSTEM_PROMPT`; `score(resume,
   job)` softmaxes per-option mean log-probs from the backend-specific
-  `_option_logprobs`. `score_criteria` (`--mode criteria`) reads each
+  `_option_logprobs(prompts, options)`, which reads the tokens all
+  prompts share once and reuses them. `score_criteria` (`--mode criteria`) reads each
   `CRITERIA` entry as a yes/no logit. `score_category` (`--mode category`) is
   a constrained yes/no/maybe read — single-token labels are deliberate,
   since multi-token labels like "mismatch" get inflated mean log-probs from
@@ -77,7 +78,8 @@ to a smaller model with generally less reliable scores than the GPU model.
   CUDA, bfloat16 (or int8 weight-only via torchao with `--int8`) on CPU.
 - `LlamaMatcher(_BaseMatcher)` — llama.cpp backend, selected automatically
   when `--model` points at a `.gguf` file. Tokenizes/evaluates via
-  `llama_cpp.Llama` (`llm.reset(); llm.eval(tokens)`, reads `llm.scores`);
+  `llama_cpp.Llama` (`llm.eval`, rewinding with `llm.n_tokens`; not on
+  recurrent/hybrid models, see `can_rewind`; reads `llm.scores`);
   still uses the HF tokenizer for chat-template formatting. This is the fast
   CPU path (~2x HF bf16 at a third of the memory).
 - `Embedder` (used only by `--mode embed`; the logit-read matcher is not
