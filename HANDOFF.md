@@ -155,7 +155,7 @@ reports this (warning and `"truncated": true`); the fix belongs in the scraper:
   scrapes (menus, footers, banners), and remove them before the markdown
   conversion.
 - Flag the scraper (source) that produced a truncated job, so it can be improved.
-- Shorten there, not here: a job cut by `job_matcher` loses whatever comes last.
+- Shorten there, not here: `job_matcher` can only guess which paragraphs are the job.
 
 ## Open items and suggestions
 
