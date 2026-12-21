@@ -145,7 +145,17 @@ pair.
   worked are listed under Environment notes.
 - **Upstream tracking is unset on this checkout**: use `git push origin main`.
 
-## Scraper requirement (not implemented, scraper is a separate project)
+## Measured on the real scraped jobs
+
+`~/job-suite/job-scraper/jobs/` holds 876 jobs (checked with the Qwen3 tokenizer).
+Median 1,012 tokens, 95th percentile 2,113, longest 5,519. 4 jobs are over
+3,000 tokens and **none is over the 6,300-token budget**, so the shortening above
+does not trigger on this data. The longest jobs (tender_link, circle8,
+working_nomads) are genuinely long single listings (tender documents, a company
+page), not navigation or related listings. The scraper requirement below is a
+precaution for new sources, not a fix for a current problem.
+
+## Scraper requirement (precaution; no current source needs it)
 
 Jobs over the token budget are almost certainly carrying scraped page furniture
 (navigation, cookie banners, related listings), not job text. `job_matcher` only
