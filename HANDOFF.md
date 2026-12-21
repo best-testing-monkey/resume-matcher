@@ -151,6 +151,13 @@ Jobs over the token budget are almost certainly carrying scraped page furniture
 (navigation, cookie banners, related listings), not job text. `job_matcher` only
 reports this (warning and `"truncated": true`); the fix belongs in the scraper:
 
+- Scrape only the one listing, in this order of preference: (1) the page's
+  schema.org `JobPosting` JSON-LD block when present, which holds that listing's
+  title and description; (2) otherwise only the main content element that
+  contains the job title (`<main>` or `<article>`); (3) drop link-heavy blocks,
+  and blocks that link to other vacancies on the same site ("related listings").
+  Related listings change between scrapes, so comparing scrapes (below) will not
+  remove them.
 - Scrape the same site more than once, find the blocks that are identical on all
   scrapes (menus, footers, banners), and remove them before the markdown
   conversion.
