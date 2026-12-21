@@ -59,9 +59,9 @@ reruns the check on an existing `results_<mode>.jsonl`.
 | category 4B Q4_K_M | pass | agreement 28/28 (QA yes, Java maybe, Delphi no) |
 | criteria 4B Q4_K_M | pass | 14/14 QA saturate at 1.00; Java 0.00 to 0.32 |
 
-The combined per-CV table is not in the README as one block; rebuild it from the
-`results_*.jsonl` files (`results_*_4b_q4.jsonl` are the 4B Q4 runs; the others
-are 1.7B, `embed`, `rank`). `results.jsonl` and `results_v2.jsonl` are old and
+The combined per-CV table is in the README ("Combined results"); rebuild it with
+`python bench/combined_table.py` (`results_*_4b_q4.jsonl` are the 4B Q4 runs; the
+others are 1.7B, `embed`, `rank`). `results.jsonl` and `results_v2.jsonl` are old and
 unused.
 
 Caveats on all of it: one candidate, four jobs (two are short public summaries).
@@ -120,15 +120,12 @@ pair.
 - `geo.py` / `geo_data.py` (travel-time estimates) are not imported by
   `job_matcher.py`; decide whether the integrated project should use them as a
   filter or a display field.
-- Check job files for personal contact details before publishing any scraped
-  data or result files.
 
 ## Working conventions with this user
 
 - Commit and push straight to `main`; no feature branches.
 - Update README/CLAUDE.md/AGENTS.md together when modes, flags or architecture
   change (`CLAUDE.md` and `AGENTS.md` must stay in sync).
-- Benchmark and harness scripts live outside the repo under
-  `~/resume-matcher-bench/` on the phone (crit, q35, rerun, reuse, q4b); they are
-  not committed. The phone's clock is UTC; the user is UTC+1.
+- Benchmark and harness scripts are in `bench/` (see `bench/README.md`); their
+  paths are hard-coded to the phone. The phone's clock is UTC; the user is UTC+1.
 - The user wants regular progress updates (every 10 minutes) during long runs.

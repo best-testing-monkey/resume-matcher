@@ -47,7 +47,8 @@ python benchmark.py run <mode>     # classify | criteria | category | embed | ra
 python benchmark.py check <mode>   # re-check an existing results file
 ```
 
-`build_report.py` turns embed-mode JSONL into a markdown/HTML report, and
+`bench/` holds the one-off benchmark harnesses (`bench/README.md`) and
+`bench/combined_table.py`. `build_report.py` turns embed-mode JSONL into a markdown/HTML report, and
 `geo.py`/`geo_data.py` estimate travel times (`python -m pytest
 tests/test_geo.py`). Neither is imported by `job_matcher.py`.
 

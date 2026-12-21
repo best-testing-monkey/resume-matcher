@@ -17,6 +17,7 @@ The project files:
 - `benchmark.py` — runs scoring sweeps per mode and checks ranking/verdict
   agreement against labeled ground truth
 - `build_report.py` — turns embed-mode JSONL into a markdown/HTML report
+- `bench/` — one-off benchmark harnesses and `combined_table.py` (see `bench/README.md`)
 - `geo.py`, `geo_data.py` — travel-time estimates for job locations, tested by
   `tests/test_geo.py`
 - `README.md` — usage, requirements and benchmark documentation

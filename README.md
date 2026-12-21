@@ -81,6 +81,8 @@ Resumes under 220 words (about 500 tokens) print a reliability warning.
   `results_<mode>.jsonl` and checks the ranking proof; `check <mode>` re-checks.
 - `build_report.py results.jsonl --out-dir reports` turns embed-mode output into
   a markdown and HTML report.
+- `bench/` holds the benchmark harnesses (see `bench/README.md`);
+  `python bench/combined_table.py` prints the combined table below.
 - `geo.py` and `geo_data.py` estimate car and public-transport travel time to a
   job location (estimates, not routing). Test with
   `python -m pytest tests/test_geo.py` (needs `pytest`).
@@ -371,3 +373,60 @@ sweep above, **classify, criteria, category and embed mode all pass** the rankin
 section above. The 1.7B CPU fallback's weak results in criteria/category
 were a model-capacity limitation, not a flaw in those scoring methods.
 
+### Combined results
+
+All 28 pairs, every mode (`python bench/combined_table.py`). `cl` is P(strong
+match) from classify, `ca` the category verdict, `cr` P(all four criteria yes)
+from criteria; `1.7` is Qwen3-1.7B (HF bf16), `4B` is Qwen3-4B Q4_K_M
+(llama.cpp); all run on the phone.
+
+```
+cv_100
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.70   1.00   0.99    yes   1.00   1.00    yes   1.00
+RVO       0.66   0.99   0.94    yes   0.03   1.00    yes   1.00
+Java      0.51   0.18   0.16    yes   0.00   0.07  maybe   0.32
+Delphi    0.39   0.00   0.01     no   0.00   0.00     no   0.00
+
+cv_1000
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.73   0.98   1.00    yes   1.00   1.00    yes   1.00
+RVO       0.65   0.33   1.00    yes   0.00   1.00    yes   1.00
+Java      0.49   0.02   0.00    yes   0.00   0.57  maybe   0.01
+Delphi    0.36   0.00   0.15    yes   0.00   0.00     no   0.00
+
+cv_150
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.71   1.00   1.00    yes   1.00   1.00    yes   1.00
+RVO       0.65   0.97   0.96    yes   0.10   1.00    yes   1.00
+Java      0.46   0.00   0.00     no   0.00   0.00  maybe   0.00
+Delphi    0.36   0.00   0.00     no   0.00   0.00     no   0.00
+
+cv_250
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.69   0.99   1.00    yes   1.00   1.00    yes   1.00
+RVO       0.65   0.94   1.00    yes   0.73   1.00    yes   1.00
+Java      0.48   0.01   0.18    yes   0.00   0.00  maybe   0.00
+Delphi    0.35   0.00   0.00     no   0.00   0.00     no   0.00
+
+cv_500
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.73   0.99   1.00    yes   1.00   1.00    yes   1.00
+RVO       0.67   0.27   0.95    yes   0.53   1.00    yes   1.00
+Java      0.51   0.00   0.55    yes   0.00   0.01  maybe   0.00
+Delphi    0.39   0.00   0.00  maybe   0.00   0.00     no   0.00
+
+cv_750
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.74   0.99   1.00    yes   1.00   1.00    yes   1.00
+RVO       0.68   0.48   1.00    yes   0.03   1.00    yes   1.00
+Java      0.53   0.02   0.98    yes   0.16   0.02  maybe   0.00
+Delphi    0.39   0.00   0.40    yes   0.00   0.00     no   0.00
+
+cv_tim_jansen_compact
+job      embed   rank  cl1.7  ca1.7  cr1.7   cl4B   ca4B   cr4B
+TAE       0.73   0.99   1.00    yes   0.09   1.00    yes   1.00
+RVO       0.65   0.32   0.53    yes   0.00   1.00    yes   1.00
+Java      0.49   0.01   0.06    yes   0.00   0.46  maybe   0.03
+Delphi    0.36   0.00   0.00     no   0.00   0.00     no   0.00
+```
