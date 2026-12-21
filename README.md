@@ -78,9 +78,16 @@ Resumes under 220 words (about 500 tokens) print a reliability warning.
 Length check (all modes except `embed`): before any model loads, the tokenizer
 counts every resume and job. A resume that leaves under 500 tokens of the
 7,500-token limit for resume + job (the llama.cpp context is 8,192) stops the run
-with an error. A job that does not fit is cut at a paragraph boundary, a warning
-names the file (a job that long usually contains scraped navigation or
-boilerplate), and its records carry `"truncated": true`.
+with an error. A job that does not fit is shortened in two steps: link targets, images and
+repeated paragraphs are removed first; if it is still too long, the embedding
+model (loaded only then, in float32 on CPU) scores each paragraph on how much it
+reads like the job itself, and the title paragraph plus the best-scoring ones are
+kept in their original order. A warning names the file (a job that long usually
+contains scraped navigation or boilerplate) and its records carry
+`"truncated": true`. Scoring costs a few seconds per paragraph on a phone CPU.
+On a noisy test page with other vacancies mixed in, this kept 2 of the 6 real job
+paragraphs where a plain cut kept 0; related listings look like jobs too, so the
+scraper still needs to remove them.
 
 ## Other files
 

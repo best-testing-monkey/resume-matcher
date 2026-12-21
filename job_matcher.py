@@ -30,6 +30,7 @@ import copy
 import glob
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -61,6 +62,11 @@ RERANK_INSTRUCTION = (
 MIN_RESUME_WORDS = 220  # about 500 tokens on the sample CVs
 MAX_PAIR_TOKENS = 7500  # resume + job; the llama.cpp context is 8192, the rest is instructions
 MIN_JOB_TOKENS = 500  # a job cut shorter than this is not worth scoring
+JOB_QUERY = (
+    "Instruct: Given a scraped web page, retrieve the passages that describe the "
+    "job itself: duties, requirements, skills, experience, contract terms\n"
+    "Query: job description"
+)
 SECTION_CHARS = 8000  # embed documents longer than this in paragraph-packed spans
 OPTIONS = ["strong match", "possible match", "no match"]
 SYSTEM_PROMPT = (
@@ -533,13 +539,71 @@ def _fit_text(text: str, tokenizer, budget: int) -> str:
     return tokenizer.decode(ids)
 
 
+def _clean_paragraphs(text: str) -> list[str]:
+    """Split a scraped job into paragraphs without link targets, images, repeats."""
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", "", text)
+    paragraphs: list[str] = []
+    seen: set[str] = set()
+    for paragraph in re.split(r"\n\s*\n", text):
+        paragraph = paragraph.strip()
+        key = " ".join(paragraph.lower().split())
+        if key in seen or not re.search(r"[^\W\d_]{2,}", paragraph):
+            continue
+        seen.add(key)
+        paragraphs.append(paragraph)
+    return paragraphs
+
+
+def _shorten_job(text: str, tokenizer, budget: int, scorer=None) -> tuple[str, str]:
+    """Shorten a job to at most budget tokens; returns the text and how.
+
+    First drops link targets, images and repeated paragraphs. If that is not
+    enough and a scorer is given (paragraphs -> how much each reads like the
+    job itself), keeps the title paragraph and the best-scoring paragraphs, in
+    their original order. Without a scorer the cleaned text is cut at a
+    paragraph boundary.
+    """
+    count = lambda t: len(tokenizer(t, add_special_tokens=False)["input_ids"])
+    paragraphs = _clean_paragraphs(text)
+    cleaned = "\n\n".join(paragraphs)
+    if count(cleaned) <= budget:
+        return cleaned, "cleaned"
+    if scorer is None or len(paragraphs) < 2:
+        return _fit_text(cleaned, tokenizer, budget), "cut"
+    sizes = [count(p + "\n\n") for p in paragraphs]
+    scores = scorer(paragraphs)
+    n = len(paragraphs)
+    chosen: set[int] = set()
+    used = 0
+    if sizes[0] <= budget:
+        chosen.add(0)
+        used = sizes[0]
+    order = sorted(
+        range(1, n), key=lambda i: scores[i] - 0.05 * i / n, reverse=True
+    )
+    for i in order:
+        if used + sizes[i] <= budget:
+            chosen.add(i)
+            used += sizes[i]
+    if not chosen:
+        return _fit_text(cleaned, tokenizer, budget), "cut"
+    return "\n\n".join(paragraphs[i] for i in sorted(chosen)), "selected"
+
+
 def _fit_pairs(
-    resumes: dict[str, str], jobs: dict[str, str], tokenizer, max_tokens: int = MAX_PAIR_TOKENS
+    resumes: dict[str, str],
+    jobs: dict[str, str],
+    tokenizer,
+    max_tokens: int = MAX_PAIR_TOKENS,
+    scorer=None,
 ) -> tuple[dict[str, str], set[str]]:
     """Check every resume + job pair fits the context before any model loads.
 
     Raises ValueError when a resume leaves too little room for a job. Jobs
-    that are too long are cut to fit; returns the jobs and the set of cut ones.
+    that are too long are shortened to fit (see _shorten_job); returns the
+    jobs and the set of shortened ones.
     """
     count = lambda t: len(tokenizer(t, add_special_tokens=False)["input_ids"])
     longest = max((count(t), path) for path, t in resumes.items())
@@ -555,12 +619,13 @@ def _fit_pairs(
     for path, text in jobs.items():
         tokens = count(text)
         if tokens > budget:
-            fitted[path] = _fit_text(text, tokenizer, budget)
+            fitted[path], how = _shorten_job(text, tokenizer, budget, scorer)
             cut.add(path)
             print(
-                f"warning: {path} has {tokens} tokens and was cut to fit {budget}; "
-                "it probably contains content that is not part of the job "
-                "(navigation, boilerplate), so check the scraper for this source",
+                f"warning: {path} has {tokens} tokens; shortened to {count(fitted[path])} "
+                f"({how}) to fit {budget}. It probably contains content that is not "
+                "part of the job (navigation, boilerplate), so check the scraper "
+                "for this source",
                 file=sys.stderr,
             )
         else:
@@ -707,8 +772,20 @@ def main():
         tokenizer = AutoTokenizer.from_pretrained(
             RERANK_MODEL_ID if mode == "rank" else MODEL_ID
         )
+        embedder = None
+
+        def jobness(paragraphs: list[str]) -> list[float]:
+            nonlocal embedder
+            if embedder is None:
+                embedder = Embedder(args.embed_model, ":memory:")
+                if not torch.cuda.is_available():
+                    embedder.model = embedder.model.float()
+            query = embedder._embed_text(JOB_QUERY)
+            return [float(embedder._embed_text(p[:400]) @ query) for p in paragraphs]
+
         try:
-            jobs, cut = _fit_pairs(resumes, jobs, tokenizer)
+            jobs, cut = _fit_pairs(resumes, jobs, tokenizer, scorer=jobness)
+            embedder = None
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr)
             sys.exit(1)

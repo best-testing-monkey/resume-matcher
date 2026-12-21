@@ -116,8 +116,15 @@ pair.
   over that failed mid-run with `RuntimeError: llama_decode returned 1` after the
   model had loaded (tested with `n_ctx=512`). `main()` now checks lengths with
   the tokenizer before any model loads: an over-long resume is an error, an
-  over-long job is cut at a paragraph boundary with a stderr warning and
-  `"truncated": true` on its records. Tested end to end in `rank` mode with a
+  over-long job is shortened (`_shorten_job`: clean links/images/repeats, then
+  keep the title and the paragraphs the embedder rates most job-like, in order)
+  with a stderr warning and `"truncated": true` on its records.
+  **Quality is only partly good**: on a synthetic noisy page (the real job in the
+  middle, three other vacancies as related listings, junk text) it kept 2 of 6
+  real paragraphs and 5 related-listing paragraphs, against 0 of 6 for a plain
+  cut. Related listings read as job text to the embedder, so they crowd out the
+  real one. Scoring is also slow on a phone CPU (about 240 s for 58 paragraphs
+  while the CPU was shared). Tested end to end in `rank` mode with a
   21,500-token job (cut to 6,308 tokens) and with a 19,000-token resume (error
   after about 40 s of imports, no model load). Not run through the 4B GGUF.
 - **Not thread-safe.** `LlamaMatcher` rewinds `llm.n_tokens` and the HF path

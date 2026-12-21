@@ -99,8 +99,9 @@ to a smaller model with generally less reliable scores than the GPU model.
   and the wording of the instruction changes scores a lot (see README).
 - `_fit_pairs` / `_fit_text` run in `main()` before any model loads (not for
   `embed`): a resume too long to leave `MIN_JOB_TOKENS` for a job is an error,
-  a job over the `MAX_PAIR_TOKENS` budget is cut at a paragraph boundary with a
-  warning and `"truncated": true` on its records.
+  a job over the `MAX_PAIR_TOKENS` budget goes through `_shorten_job` (clean
+  links/images/repeats, then keep the title and the paragraphs the embedder
+  scores most job-like, in order) with a warning and `"truncated": true`.
 - `_expand_patterns` expands glob patterns (or a `--jobs-file` manifest, one
   pattern per line) into a deduplicated, order-preserving `Path` list.
 - `main()` parses args, reads all resumes into memory up front, picks the
