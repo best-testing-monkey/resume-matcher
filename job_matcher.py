@@ -59,6 +59,8 @@ RERANK_INSTRUCTION = (
     "job posting"
 )
 MIN_RESUME_WORDS = 220  # about 500 tokens on the sample CVs
+MAX_PAIR_TOKENS = 7500  # resume + job; the llama.cpp context is 8192, the rest is instructions
+MIN_JOB_TOKENS = 500  # a job cut shorter than this is not worth scoring
 SECTION_CHARS = 8000  # embed documents longer than this in paragraph-packed spans
 OPTIONS = ["strong match", "possible match", "no match"]
 SYSTEM_PROMPT = (
@@ -515,6 +517,57 @@ class Reranker:
         return torch.softmax(pair, dim=0)[0].item()
 
 
+def _fit_text(text: str, tokenizer, budget: int) -> str:
+    """Cut text to at most budget tokens, at a paragraph boundary when possible."""
+    kept: list[str] = []
+    used = 0
+    for paragraph in text.split("\n\n"):
+        n = len(tokenizer(paragraph + "\n\n", add_special_tokens=False)["input_ids"])
+        if used + n > budget:
+            break
+        kept.append(paragraph)
+        used += n
+    if kept:
+        return "\n\n".join(kept)
+    ids = tokenizer(text, add_special_tokens=False)["input_ids"][:budget]
+    return tokenizer.decode(ids)
+
+
+def _fit_pairs(
+    resumes: dict[str, str], jobs: dict[str, str], tokenizer, max_tokens: int = MAX_PAIR_TOKENS
+) -> tuple[dict[str, str], set[str]]:
+    """Check every resume + job pair fits the context before any model loads.
+
+    Raises ValueError when a resume leaves too little room for a job. Jobs
+    that are too long are cut to fit; returns the jobs and the set of cut ones.
+    """
+    count = lambda t: len(tokenizer(t, add_special_tokens=False)["input_ids"])
+    longest = max((count(t), path) for path, t in resumes.items())
+    budget = max_tokens - longest[0]
+    if budget < MIN_JOB_TOKENS:
+        raise ValueError(
+            f"{longest[1]} has {longest[0]} tokens; at most "
+            f"{max_tokens - MIN_JOB_TOKENS} fit alongside a job (limit {max_tokens} "
+            "for resume + job). Shorten the resume."
+        )
+    fitted: dict[str, str] = {}
+    cut: set[str] = set()
+    for path, text in jobs.items():
+        tokens = count(text)
+        if tokens > budget:
+            fitted[path] = _fit_text(text, tokenizer, budget)
+            cut.add(path)
+            print(
+                f"warning: {path} has {tokens} tokens and was cut to fit {budget}; "
+                "it probably contains content that is not part of the job "
+                "(navigation, boilerplate), so check the scraper for this source",
+                file=sys.stderr,
+            )
+        else:
+            fitted[path] = text
+    return fitted, cut
+
+
 def _expand_patterns(patterns: list[str], source_file: str | None) -> list[Path]:
     """Expand glob patterns / manifest file into a concrete, deduplicated path list."""
     paths: list[Path] = []
@@ -647,6 +700,19 @@ def main():
                 file=sys.stderr,
             )
 
+    jobs: dict[str, str] = {}
+    cut: set[str] = set()
+    if mode != "embed":
+        jobs = {str(jp): jp.read_text(encoding="utf-8") for jp in job_paths}
+        tokenizer = AutoTokenizer.from_pretrained(
+            RERANK_MODEL_ID if mode == "rank" else MODEL_ID
+        )
+        try:
+            jobs, cut = _fit_pairs(resumes, jobs, tokenizer)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            sys.exit(1)
+
     out_f = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
     try:
         if mode == "embed":
@@ -671,7 +737,7 @@ def main():
         if mode == "rank":
             reranker = Reranker(args.rank_model)
             scored = 0
-            for job_path in job_paths:
+            for job_path, job_text in jobs.items():
                 if args.time_budget and time.monotonic() - start_time > args.time_budget:
                     print(
                         f"time budget ({args.time_budget}s) reached, stopping early "
@@ -679,7 +745,6 @@ def main():
                         file=sys.stderr,
                     )
                     break
-                job_text = job_path.read_text(encoding="utf-8")
                 for resume_path, resume_text in resumes.items():
                     p = reranker.score(resume_text, job_text)
                     scored += 1
@@ -687,10 +752,12 @@ def main():
                         continue
                     record = {
                         "resume_file": resume_path,
-                        "job_file": str(job_path),
+                        "job_file": job_path,
                         "probs": {"match": p},
                         "top": "match",
                     }
+                    if job_path in cut:
+                        record["truncated"] = True
                     out_f.write(json.dumps(record) + "\n")
                     out_f.flush()
             return
@@ -701,14 +768,13 @@ def main():
         else:
             matcher = Matcher(model_id=model_arg, int8=args.int8)
 
-        for job_path in job_paths:
+        for job_path, job_text in jobs.items():
             if args.time_budget and time.monotonic() - start_time > args.time_budget:
                 print(
                     f"time budget ({args.time_budget}s) reached, stopping early",
                     file=sys.stderr,
                 )
                 break
-            job_text = job_path.read_text(encoding="utf-8")
             for resume_path, resume_text in resumes.items():
                 criteria = None
                 if mode == "criteria":
@@ -724,10 +790,12 @@ def main():
                     continue
                 record = {
                     "resume_file": resume_path,
-                    "job_file": str(job_path),
+                    "job_file": job_path,
                     "probs": probs,
                     "top": max(probs, key=probs.get),
                 }
+                if job_path in cut:
+                    record["truncated"] = True
                 if criteria is not None:
                     record["criteria"] = criteria
                 out_f.write(json.dumps(record) + "\n")

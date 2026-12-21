@@ -97,6 +97,10 @@ to a smaller model with generally less reliable scores than the GPU model.
   (`RERANK_MODEL_ID`) one yes/no question per pair under a strict-recruiter
   `RERANK_INSTRUCTION`. Its prompt is built by hand, not via `_build_prompt`,
   and the wording of the instruction changes scores a lot (see README).
+- `_fit_pairs` / `_fit_text` run in `main()` before any model loads (not for
+  `embed`): a resume too long to leave `MIN_JOB_TOKENS` for a job is an error,
+  a job over the `MAX_PAIR_TOKENS` budget is cut at a paragraph boundary with a
+  warning and `"truncated": true` on its records.
 - `_expand_patterns` expands glob patterns (or a `--jobs-file` manifest, one
   pattern per line) into a deduplicated, order-preserving `Path` list.
 - `main()` parses args, reads all resumes into memory up front, picks the

@@ -75,6 +75,13 @@ python job_matcher.py --resumes "pool/*.md" --jobs "jobs/**/*.md" --mode rank --
 
 Resumes under 220 words (about 500 tokens) print a reliability warning.
 
+Length check (all modes except `embed`): before any model loads, the tokenizer
+counts every resume and job. A resume that leaves under 500 tokens of the
+7,500-token limit for resume + job (the llama.cpp context is 8,192) stops the run
+with an error. A job that does not fit is cut at a paragraph boundary, a warning
+names the file (a job that long usually contains scraped navigation or
+boilerplate), and its records carry `"truncated": true`.
+
 ## Other files
 
 - `benchmark.py run <mode>` scores `resumes/*.md` against `jobs/*.md` into

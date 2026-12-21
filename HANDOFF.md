@@ -102,7 +102,7 @@ pair.
 
 - Python 3.14, torch 2.14, transformers 5.17, llama-cpp-python 0.3.35. No pytest
   installed globally on the phone. The only tests are `tests/test_geo.py`
-  (`python -m pytest tests/test_geo.py`, 24 tests).
+  (`python -m pytest tests`, geo and length-check tests).
 - Models are downloaded from Hugging Face on first use into the HF cache.
   The 4B GGUF is `unsloth/Qwen3-4B-Instruct-2507-GGUF` (Q4_K_M or Q8_0).
 - Qwen3.5 under transformers on CPU falls back to slow reference kernels
@@ -111,12 +111,15 @@ pair.
 
 ## Integration risks (checked in the code, not load-tested)
 
-- **Long inputs are untested.** Every benchmark document is under about 600
-  words. `LlamaMatcher` uses a fixed `n_ctx=8192` and `classify`, `category` and
-  `criteria` do not truncate, so a CV plus job longer than 8192 tokens is
-  expected to raise from llama.cpp. Embed truncates sections at 8192 tokens.
-  Scraped jobs can be longer than the four test jobs: truncate or catch this
-  before wiring it to the scraper, and test with a few of the longest jobs.
+- **Long inputs** (handled, see the scraper requirement below). Every benchmark document is
+  under about 600 words. `LlamaMatcher` has a fixed `n_ctx=8192`, and a prompt
+  over that failed mid-run with `RuntimeError: llama_decode returned 1` after the
+  model had loaded (tested with `n_ctx=512`). `main()` now checks lengths with
+  the tokenizer before any model loads: an over-long resume is an error, an
+  over-long job is cut at a paragraph boundary with a stderr warning and
+  `"truncated": true` on its records. Tested end to end in `rank` mode with a
+  21,500-token job (cut to 6,308 tokens) and with a 19,000-token resume (error
+  after about 40 s of imports, no model load). Not run through the 4B GGUF.
 - **Not thread-safe.** `LlamaMatcher` rewinds `llm.n_tokens` and the HF path
   deep-copies a KV cache per call; one model instance must serve one request at
   a time. A web interface needs a queue or a single worker process.
@@ -134,6 +137,18 @@ pair.
 - **No pinned dependencies.** There is no `requirements.txt`; the versions that
   worked are listed under Environment notes.
 - **Upstream tracking is unset on this checkout**: use `git push origin main`.
+
+## Scraper requirement (not implemented, scraper is a separate project)
+
+Jobs over the token budget are almost certainly carrying scraped page furniture
+(navigation, cookie banners, related listings), not job text. `job_matcher` only
+reports this (warning and `"truncated": true`); the fix belongs in the scraper:
+
+- Scrape the same site more than once, find the blocks that are identical on all
+  scrapes (menus, footers, banners), and remove them before the markdown
+  conversion.
+- Flag the scraper (source) that produced a truncated job, so it can be improved.
+- Shorten there, not here: a job cut by `job_matcher` loses whatever comes last.
 
 ## Open items and suggestions
 

@@ -102,6 +102,9 @@ There is no packaging metadata (no `pyproject.toml`, `setup.py`, or
   `RERANK_INSTRUCTION`, a strict-recruiter instruction. The prompt layout is
   the reranker's own, built by hand. float32 on CPU, bfloat16 on CUDA.
   Records have `probs: {"match": p}` and `top: "match"`.
+- `_fit_pairs` / `_fit_text` run in `main()` before any model loads (not for
+  `embed`): an over-long resume is an error; a job over `MAX_PAIR_TOKENS` is cut
+  at a paragraph boundary with a warning and `"truncated": true` on its records.
 - `_expand_patterns(patterns, source_file)` expands glob patterns (or a
   manifest file with one pattern per line, via `--jobs-file`) into a
   deduplicated, order-preserving `Path` list, warning on empty matches.
