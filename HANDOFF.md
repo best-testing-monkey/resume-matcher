@@ -109,6 +109,32 @@ pair.
   (about 2 minutes for 78 tokens); use the GGUF.
 - `embeddings.sqlite` (embed cache) and `__pycache__` are local and ignored.
 
+## Integration risks (checked in the code, not load-tested)
+
+- **Long inputs are untested.** Every benchmark document is under about 600
+  words. `LlamaMatcher` uses a fixed `n_ctx=8192` and `classify`, `category` and
+  `criteria` do not truncate, so a CV plus job longer than 8192 tokens is
+  expected to raise from llama.cpp. Embed truncates sections at 8192 tokens.
+  Scraped jobs can be longer than the four test jobs: truncate or catch this
+  before wiring it to the scraper, and test with a few of the longest jobs.
+- **Not thread-safe.** `LlamaMatcher` rewinds `llm.n_tokens` and the HF path
+  deep-copies a KV cache per call; one model instance must serve one request at
+  a time. A web interface needs a queue or a single worker process.
+- **Slow, so asynchronous.** 20 to 70 s per pair on the phone, about 4 to 9 s on
+  the laptop GPU. Run scoring as a background job and store results; don't score
+  inside a request.
+- **Memory.** Keep to one logit-read model plus the embedder and reranker
+  (each about 1.2 GB) loaded at once on an 11 GB machine; the 4B Q4 GGUF is about
+  2.5 GB.
+- **Embed cache keys** are (path, start, end, mtime_ns, model). Jobs stored in a
+  database rather than files need a different key, e.g. a content hash.
+- **Prompt injection.** Scraped job text and uploaded CVs go straight into the
+  prompt. A hostile job ad could try to steer its own score; treat scores as
+  advisory and don't give the model any tools.
+- **No pinned dependencies.** There is no `requirements.txt`; the versions that
+  worked are listed under Environment notes.
+- **Upstream tracking is unset on this checkout**: use `git push origin main`.
+
 ## Open items and suggestions
 
 - **Hand-label 30 to 50 scraped jobs** (about 1,500 jobs exist in the scraper
