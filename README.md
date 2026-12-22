@@ -68,7 +68,8 @@ python job_matcher.py --resumes "pool/*.md" --jobs "jobs/**/*.md" --mode rank --
 | `--min-strong` | cut-off for writing a record (default 0.2) |
 | `--out` | JSONL output file (default stdout) |
 | `--model` | override the model; a `.gguf` path selects llama.cpp |
-| `--embed-model`, `--embed-cache` | embed mode model and SQLite cache |
+| `--embed-model`, `--embed-cache` | embed mode model and SQLite cache (no `--embed-cache` with a remote database) |
+| `--database-url` | use a [remote database](#remote-database-optional) (default `$JOBHUNTER_DATABASE_URL`) |
 | `--rank-model` | rank mode model |
 | `--int8`, `--gpu-layers` | CPU int8 weights (HF); GPU offload (GGUF) |
 | `--time-budget` | stop after this many seconds, keeping written records (not in embed mode) |
@@ -97,6 +98,8 @@ scraper still needs to remove them.
   a markdown and HTML report.
 - `bench/` holds the benchmark harnesses (see `bench/README.md`);
   `python bench/combined_table.py` prints the combined table below.
+- `remote_store.py` holds the remote-database embedding cache and the one-time
+  import of local caches.
 - `geo.py` and `geo_data.py` estimate car and public-transport travel time to a
   job location (estimates, not routing). Test with
   `python -m pytest tests/test_geo.py` (needs `pytest`).
@@ -444,3 +447,21 @@ RVO       0.65   0.32   0.53    yes   0.00   1.00    yes   1.00
 Java      0.49   0.01   0.06    yes   0.00   0.46  maybe   0.03
 Delphi    0.36   0.00   0.00     no   0.00   0.00     no   0.00
 ```
+
+## Remote database (optional)
+
+`job_matcher.py` can read listings and resumes from the database shared with
+`job-scraper` and `job-hunter`, and cache embeddings there. Install the
+`jobstore` package from the scraper repository:
+
+```bash
+pip install -e "<job-scraper checkout>/jobstore[postgres]"
+export JOBHUNTER_DATABASE_URL=postgresql://user:password@host/dbname   # or libsql://...
+# libSQL / Turso also needs: export JOBHUNTER_DATABASE_TOKEN=...
+python job_matcher.py --resume resumes/cv.md --mode embed          # jobs default to db://jobs/*.md
+python job_matcher.py --resume db://resumes/1.md --jobs "db://jobs/hero-*.md" --mode embed
+```
+
+`--embed-cache` is not used with a database. On first use, local
+`embeddings*.sqlite` vectors for already-imported listings are uploaded.
+Without a database URL or `db://` paths, `jobstore` is not needed.

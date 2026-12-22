@@ -18,6 +18,15 @@ from pathlib import Path
 JOB_FIELD_RE = re.compile(r"^- (\w[\w ]*):\s*(.+)$")
 
 
+def _path(value):
+    """Path for a local file, or the database equivalent for db:// references."""
+    if str(value).startswith("db://"):
+        import jobstore
+
+        return jobstore.path(str(value))
+    return Path(value)
+
+
 def parse_job(path: Path) -> dict:
     """Pull title + metadata fields out of a scraped job markdown file."""
     text = path.read_text(encoding="utf-8")
@@ -55,7 +64,7 @@ def load_records(jsonl_path: Path) -> list[dict]:
         if not line.strip():
             continue
         row = json.loads(line)
-        job_path = Path(row["job_file"])
+        job_path = _path(row["job_file"])
         meta = parse_job(job_path)
         records.append(
             {

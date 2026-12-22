@@ -136,8 +136,10 @@ pair.
 - **Memory.** Keep to one logit-read model plus the embedder and reranker
   (each about 1.2 GB) loaded at once on an 11 GB machine; the 4B Q4 GGUF is about
   2.5 GB.
-- **Embed cache keys** are (path, start, end, mtime_ns, model). Jobs stored in a
-  database rather than files need a different key, e.g. a content hash.
+- **Embed cache keys** are (path, start, end, mtime_ns, model). With a remote
+  database the path is a `db://jobs/...` reference and the mtime is stored with
+  the listing, so the same keys work on every machine (see README, Remote
+  database).
 - **Prompt injection.** Scraped job text and uploaded CVs go straight into the
   prompt. A hostile job ad could try to steer its own score; treat scores as
   advisory and don't give the model any tools.

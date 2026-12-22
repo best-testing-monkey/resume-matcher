@@ -171,6 +171,16 @@ ranking proof (QA roles top, Delphi last, for the two long CVs) and, for
 category mode, verdict agreement vs ground truth. `python benchmark.py check
 <mode>` re-checks an existing results file.
 
+## Remote database (optional)
+
+Active when `JOBHUNTER_DATABASE_URL` is set, `--database-url` is given, or a
+`db://` path is used; needs the `jobstore` package from the job-scraper repo.
+`--jobs` then defaults to `db://jobs/*.md`, `_path()` turns `db://` references
+into `jobstore` paths, and `remote_store.RemoteEmbeddingCache` (table
+`embedding_sections`) replaces the SQLite `EmbeddingCache`; `--embed-cache` is
+rejected. `jobstore` is imported only in this mode. Tests for it live in the
+job-hunter repo (`app/tests/test_remote.py`).
+
 ## Code style guidelines
 
 - Plain, dependency-light Python; stdlib plus the ML packages listed above

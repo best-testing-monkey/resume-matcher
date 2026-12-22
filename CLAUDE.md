@@ -130,6 +130,16 @@ category agrees with ground truth 28/28.
 `rank` also passes the ranking proof on CPU. README "Small models tried and not
 adopted" records what was already tested for matching under 1.7B.
 
+## Remote database (optional)
+
+Active when `JOBHUNTER_DATABASE_URL` is set, `--database-url` is given, or a
+`db://` path is used; needs the `jobstore` package from the job-scraper repo.
+`--jobs` then defaults to `db://jobs/*.md`, `_path()` turns `db://` references
+into `jobstore` paths, and `remote_store.RemoteEmbeddingCache` (table
+`embedding_sections`) replaces the SQLite `EmbeddingCache`; `--embed-cache` is
+rejected. `jobstore` is imported only in this mode. Tests for it live in the
+job-hunter repo (`app/tests/test_remote.py`).
+
 ## Code style
 
 - Plain, dependency-light Python (3.10+, uses `list[str]`/`str | None` style

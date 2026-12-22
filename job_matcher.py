@@ -89,6 +89,19 @@ CATEGORY_SYSTEM_PROMPT = (
 CATEGORY_QUESTION = "Does this candidate match this job? Answer yes, no, or maybe."
 
 
+def _path(value):
+    """Path for a local file, or the database equivalent for db:// references."""
+    if str(value).startswith("db://"):
+        import jobstore
+
+        return jobstore.path(str(value))
+    return Path(value)
+
+
+def _is_remote() -> bool:
+    return bool(os.environ.get("JOBHUNTER_DATABASE_URL"))
+
+
 def _default_model_id() -> str:
     return MODEL_ID if torch.cuda.is_available() else CPU_MODEL_ID
 
@@ -450,7 +463,12 @@ class Embedder:
             device_map="cuda" if torch.cuda.is_available() else "cpu",
         )
         self.model.eval()
-        self.cache = EmbeddingCache(cache_path)
+        if _is_remote() and cache_path != ":memory:":
+            from remote_store import RemoteEmbeddingCache
+
+            self.cache = RemoteEmbeddingCache()
+        else:
+            self.cache = EmbeddingCache(cache_path)
 
     @torch.no_grad()
     def _embed_text(self, text: str) -> torch.Tensor:
@@ -642,10 +660,14 @@ def _expand_patterns(patterns: list[str], source_file: str | None) -> list[Path]
             patterns = [line.strip() for line in f if line.strip()]
 
     for pat in patterns:
-        matches = glob.glob(pat, recursive=True)
+        if pat.startswith("db://"):
+            ref = _path(pat)
+            matches = ref.parent.glob(ref.name)
+        else:
+            matches = [Path(m) for m in glob.glob(pat, recursive=True)]
         if not matches:
             print(f"warning: pattern matched nothing: {pat}", file=sys.stderr)
-        paths.extend(Path(m) for m in matches)
+        paths.extend(matches)
 
     seen = set()
     unique = []
@@ -698,9 +720,16 @@ def main():
     )
     parser.add_argument(
         "--embed-cache",
-        default="embeddings.sqlite",
+        default=None,
         help="SQLite cache file for section embeddings "
-        "(default: embeddings.sqlite)",
+        "(default: embeddings.sqlite; not used with a remote database)",
+    )
+    parser.add_argument(
+        "--database-url",
+        default=None,
+        help="Read listings and cache embeddings in a remote database "
+        "(postgresql://, libsql://; default: $JOBHUNTER_DATABASE_URL). "
+        "--jobs then defaults to db://jobs/*.md",
     )
     parser.add_argument(
         "--int8",
@@ -738,11 +767,27 @@ def main():
 
     if not args.resume and not args.resumes:
         parser.error("provide --resume or --resumes")
+    if args.database_url:
+        os.environ["JOBHUNTER_DATABASE_URL"] = args.database_url
+    if _is_remote():
+        if args.embed_cache:
+            parser.error("--embed-cache cannot be used with a remote database")
+        import remote_store
+
+        remote_store.import_local(
+            Path(__file__).parent, log=lambda m: print(m, file=sys.stderr)
+        )  # first run only; a no-op afterwards
+        if not args.jobs and not args.jobs_file:
+            args.jobs = ["db://jobs/*.md"]
+        if any(p.startswith("db://jobs") for p in args.jobs or []):
+            remote_store.prefetch_listings()
+    args.embed_cache = args.embed_cache or "embeddings.sqlite"
+
     if not args.jobs and not args.jobs_file:
         parser.error("provide --jobs or --jobs-file")
 
     if args.resume:
-        resume_paths = [Path(args.resume)]
+        resume_paths = [_path(args.resume)]
     else:
         resume_paths = _expand_patterns(args.resumes, None)
 
@@ -796,7 +841,7 @@ def main():
             embedder = Embedder(args.embed_model, args.embed_cache)
             job_vecs = {str(jp): embedder.embed_document(jp) for jp in job_paths}
             for resume_path in resumes:
-                rvec = embedder.embed_document(Path(resume_path))
+                rvec = embedder.embed_document(_path(resume_path))
                 for job_path, jvec in job_vecs.items():
                     sim = float(rvec @ jvec)
                     if sim < args.min_strong:
