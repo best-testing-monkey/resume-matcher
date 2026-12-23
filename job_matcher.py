@@ -686,6 +686,11 @@ def main():
     parser.add_argument("--resumes", nargs="+", help="Glob pattern(s) for resume files")
     parser.add_argument("--jobs", nargs="+", help="Glob pattern(s) for job files")
     parser.add_argument("--jobs-file", help="Text file with one glob pattern per line")
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="In embed mode, print 'embedded i/n' to stderr after each listing",
+    )
     parser.add_argument("--out", help="Output JSONL file (default: stdout)")
     parser.add_argument(
         "--model",
@@ -839,7 +844,11 @@ def main():
     try:
         if mode == "embed":
             embedder = Embedder(args.embed_model, args.embed_cache)
-            job_vecs = {str(jp): embedder.embed_document(jp) for jp in job_paths}
+            job_vecs = {}
+            for i, jp in enumerate(job_paths, 1):
+                job_vecs[str(jp)] = embedder.embed_document(jp)
+                if args.progress:
+                    print(f"embedded {i}/{len(job_paths)}", file=sys.stderr, flush=True)
             for resume_path in resumes:
                 rvec = embedder.embed_document(_path(resume_path))
                 for job_path, jvec in job_vecs.items():

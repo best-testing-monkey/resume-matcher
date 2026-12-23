@@ -64,6 +64,7 @@ python job_matcher.py --resumes "pool/*.md" --jobs "jobs/**/*.md" --mode rank --
 |---|---|
 | `--resume`, `--resumes` | one resume file, or glob pattern(s) |
 | `--jobs`, `--jobs-file` | glob pattern(s), or a file with one pattern per line |
+| `--progress` | embed mode: print `embedded i/n` to stderr after each listing |
 | `--mode` | `classify`, `criteria` (alias `--criteria`), `category`, `embed`, `rank` |
 | `--min-strong` | cut-off for writing a record (default 0.2) |
 | `--out` | JSONL output file (default stdout) |
